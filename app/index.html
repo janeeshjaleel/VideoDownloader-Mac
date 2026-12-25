@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video Downloader</title>
+<!-- Video Downloader for Mac, by Janeesh Jaleel. Dark "car dashboard" look; system fonts only, no outside requests. -->
+<style>
+:root{color-scheme:dark;--ink:#eef3ff;--mute:#8f9bb8;--line:rgba(255,255,255,.09);--glass:rgba(255,255,255,.045);
+  --pink:#ff3d7f;--violet:#8b5cff;--cyan:#38d6ff;--bad:#ff6b6b;--ok:#3ee08f;--warn:#ffb347}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;
+  background:radial-gradient(1200px 600px at 50% -10%,rgba(139,92,255,.28),transparent 60%),
+             radial-gradient(900px 500px at 100% 110%,rgba(255,61,127,.18),transparent 60%),
+             radial-gradient(700px 400px at 0% 100%,rgba(56,214,255,.12),transparent 60%),#0b0e19;
+  min-height:100vh;-webkit-font-smoothing:antialiased}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+main{max-width:760px;margin:0 auto;padding:44px 22px 40px}
+.brand{text-align:center;margin-bottom:30px}
+.brand h1{font:700 34px/1.1 -apple-system,"SF Pro Display",sans-serif;letter-spacing:-.02em;margin:0 0 8px;
+  background:linear-gradient(90deg,#fff,#c9b8ff 55%,#ff9cc0);-webkit-background-clip:text;color:transparent}
+.brand p{margin:0;color:var(--mute);font-size:14px}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.02));border:1px solid var(--line);
+  border-radius:26px;padding:26px;box-shadow:0 30px 80px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.06);backdrop-filter:blur(20px)}
+form{display:flex;flex-direction:column;gap:14px}
+.paste{position:relative}
+input,select,button{font:inherit}
+#url{width:100%;height:64px;padding:0 128px 0 22px;font-size:17px;border-radius:20px;border:1.5px solid var(--line);
+  background:rgba(0,0,0,.35);color:var(--ink);transition:border-color .2s,box-shadow .2s}
+#url::placeholder{color:#5d6784}
+#url:focus{outline:none;border-color:rgba(139,92,255,.8);box-shadow:0 0 0 5px rgba(139,92,255,.18)}
+#paste{position:absolute;right:10px;top:10px;height:44px;padding:0 16px;border-radius:14px;font-size:14px}
+.controls{display:flex;gap:12px;flex-wrap:wrap}
+select{flex:1 1 180px;height:54px;padding:0 14px;border-radius:16px;border:1.5px solid var(--line);background:rgba(0,0,0,.35);color:var(--ink);font-size:15px}
+select:focus{outline:none;border-color:rgba(56,214,255,.7)}
+button{border:0;cursor:pointer;font-weight:600;color:#fff;transition:transform .15s,box-shadow .2s,opacity .2s}
+button:active{transform:scale(.98)}
+button:disabled{opacity:.45;cursor:default;box-shadow:none}
+button:focus-visible{outline:3px solid var(--cyan);outline-offset:2px}
+#go{flex:2 1 240px;height:54px;border-radius:16px;font-size:16px;letter-spacing:.01em;
+  background:linear-gradient(90deg,var(--pink),var(--violet));
+  box-shadow:0 0 0 1px rgba(255,255,255,.08) inset,0 10px 30px rgba(255,61,127,.35),0 0 40px rgba(139,92,255,.35);
+  animation:glow 3s ease-in-out infinite}
+@keyframes glow{50%{box-shadow:0 0 0 1px rgba(255,255,255,.08) inset,0 12px 36px rgba(255,61,127,.5),0 0 60px rgba(139,92,255,.55)}}
+.ghost{background:rgba(255,255,255,.07);color:var(--ink);border:1px solid var(--line)}
+.ghost:hover{background:rgba(255,255,255,.12)}
+.row{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
+#peek{height:40px;padding:0 16px;border-radius:12px;font-size:14px}
+.preview{display:none;gap:16px;margin-top:20px;align-items:center;padding:12px;border-radius:18px;background:var(--glass);border:1px solid var(--line)}
+.preview img{width:168px;aspect-ratio:16/9;object-fit:cover;border-radius:12px;background:#1a2036}
+.preview b{display:block;font-size:16px;line-height:1.3}
+.preview small{color:var(--mute)}
+/* progress ring */
+.bar{display:none;margin:24px auto 0;width:96px;height:96px;position:relative}
+.bar svg{width:96px;height:96px;transform:rotate(-90deg)}
+.bar circle{fill:none;stroke-width:8}
+.bar .track{stroke:rgba(255,255,255,.08)}
+.bar .arc{stroke:url(#ringGrad);stroke-linecap:round;stroke-dasharray:264;stroke-dashoffset:264;transition:stroke-dashoffset .35s}
+.bar.indet svg{animation:spin 1.1s linear infinite}
+.bar.indet .arc{stroke-dashoffset:190}
+@keyframes spin{to{transform:rotate(270deg)}}
+.bar span{position:absolute;inset:0;display:grid;place-items:center;font-weight:700;font-size:18px}
+#fill{display:none}
+#msg{margin-top:14px;min-height:24px;color:var(--mute);text-align:center}
+#msg.err{color:var(--bad)}#msg.ok{color:var(--ok);font-weight:600}
+.history{margin-top:26px}
+.history h2{font-size:13px;text-transform:uppercase;letter-spacing:.12em;color:var(--mute);margin:0 0 10px;font-weight:600}
+.history ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.history li{display:flex;align-items:center;gap:14px;padding:10px;border-radius:16px;background:var(--glass);border:1px solid var(--line)}
+.history li img{width:96px;aspect-ratio:16/9;object-fit:cover;border-radius:10px;background:#1a2036;flex:none}
+.history li span{flex:1;line-height:1.35}
+.history a{color:var(--cyan);font-weight:600;white-space:nowrap;text-decoration:none}
+.warn{display:none;margin-top:18px;padding:16px;border-radius:16px;background:rgba(255,179,71,.08);border:1px solid rgba(255,179,71,.5)}
+.warn b{display:block;margin-bottom:6px;color:var(--warn)}.warn ul{margin:0 0 12px;padding-left:20px}
+.warn .row button{height:42px;padding:0 16px;border-radius:12px}
+#anyway{background:linear-gradient(90deg,#ff8a3d,var(--pink))}
+.safe{display:none;margin-top:14px;color:var(--ok);font-weight:600;text-align:center}
+.note{font-size:12px;color:#66708c;margin-top:22px;text-align:center}
+footer{text-align:center;color:#4f587a;font-size:12px;margin-top:22px}
+@media(max-width:560px){.preview{flex-direction:column;align-items:flex-start}.preview img{width:100%}}
+</style>
+</head>
+<body>
+<main>
+  <div class="brand">
+    <h1>Video Downloader</h1>
+    <p>Paste a link from YouTube, Instagram, X, TikTok, Facebook, Vimeo, or a direct .mp4</p>
+  </div>
+  <div class="card">
+    <form id="f">
+      <div class="paste">
+        <input id="url" type="url" placeholder="Paste a video link…" required autocomplete="off" autofocus>
+        <button id="paste" class="ghost" type="button">Paste</button>
+      </div>
+      <div class="controls">
+        <select id="q" aria-label="Quality">
+          <option value="best">Best quality</option>
+          <option value="1080">1080p</option>
+          <option value="720">720p</option>
+          <option value="480">480p</option>
+          <option value="360">360p</option>
+          <option value="audio">Audio only (MP3)</option>
+        </select>
+        <button id="go" type="submit">Download</button>
+      </div>
+    </form>
+    <div class="row">
+      <button id="peek" class="ghost" type="button">Preview</button>
+    </div>
+    <div class="preview" id="pv"><img id="thumb" alt=""><div><b id="ttl"></b><small id="meta"></small></div></div>
+    <div class="safe" id="safe">✓ No warning signs found in this link</div>
+    <div class="warn" id="warn">
+      <b>⚠ This link looks suspicious</b>
+      <ul id="wlist"></ul>
+      <div class="row" style="margin-top:0">
+        <button id="cancel" type="button" class="ghost">Cancel</button>
+        <button id="anyway" type="button">I trust it, download anyway</button>
+      </div>
+    </div>
+    <div class="bar" id="bar" role="progressbar" aria-label="Download progress">
+      <svg viewBox="0 0 100 100"><defs><linearGradient id="ringGrad" x1="0" x2="1"><stop offset="0" stop-color="#ff3d7f"/><stop offset="1" stop-color="#38d6ff"/></linearGradient></defs>
+        <circle class="track" cx="50" cy="50" r="42"/><circle class="arc" id="arc" cx="50" cy="50" r="42"/></svg>
+      <span id="pct"></span><i id="fill"></i>
+    </div>
+    <div id="msg"></div>
+
+    <div class="history" id="hist" hidden>
+      <h2>Downloaded this session</h2>
+      <ul id="list"></ul>
+    </div>
+    <p class="note" id="env"></p>
+  </div>
+  <footer>Video Downloader by Janeesh Jaleel · Only download videos you own or have permission to save.</footer>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const msg=(t,c='')=>{$('msg').textContent=t;$('msg').className=c};
+const ring=p=>{const a=$('arc');if(p==null){a.style.strokeDashoffset='';$('pct').textContent='';return}a.style.strokeDashoffset=264-264*Math.min(100,p)/100;$('pct').textContent=Math.round(p)+'%';};
+const fmt=s=>s?`${Math.floor(s/60)}:${String(Math.round(s%60)).padStart(2,'0')}`:'';
+const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(async r=>{const j=await r.json();if(!r.ok)throw new Error(j.error||'Request failed');return j});
+
+fetch('/api/env').then(r=>r.json()).then(e=>{
+  $('env').textContent=`Videos are saved in: ${e.folder}`+(e.ffmpeg?'':' · Install ffmpeg to unlock HD quality and MP3.');
+}).catch(()=>{});
+
+$('paste').onclick=async()=>{try{$('url').value=(await navigator.clipboard.readText()).trim();}catch{ $('url').focus(); msg('Press Ctrl+V / ⌘V to paste.'); }};
+
+async function preview(){
+  const url=$('url').value.trim(); if(!url) return;
+  msg('Looking up video…');
+  try{
+    const i=await post('/api/info',{url});
+    showWarnings(i.warnings);
+    $('thumb').src=i.thumbnail||''; $('ttl').textContent=i.title||'Untitled';
+    $('meta').textContent=[i.uploader,i.site,fmt(i.duration)].filter(Boolean).join(' · ');
+    $('pv').style.display='flex'; msg('');
+  }catch(e){msg(e.message,'err')}
+}
+$('peek').onclick=preview;
+
+function showWarnings(w){
+  $('warn').style.display='none'; $('safe').style.display='none';
+  if(!w) return;
+  if(w.length){ $('wlist').innerHTML=w.map(x=>`<li>${esc(x)}</li>`).join(''); $('warn').style.display='block'; }
+  else $('safe').style.display='block';
+}
+$('url').oninput=()=>{ $('warn').style.display='none'; $('safe').style.display='none'; };
+$('cancel').onclick=()=>{ $('warn').style.display='none'; msg('Cancelled.'); };
+$('anyway').onclick=()=>{ $('warn').style.display='none'; start(true); };
+
+async function start(confirmed=false){
+  const url=$('url').value.trim(), quality=$('q').value;
+  if(!url) return;
+  $('go').disabled=true; msg('Checking link…');
+  try{
+    const r=await post('/api/download',{url,quality,confirmed});
+    if(r.needs_confirm){ done(); showWarnings(r.warnings); msg('Review the warnings before downloading.','err'); return; }
+    $('bar').style.display='block'; $('bar').classList.add('indet'); ring(null);
+    msg('Starting…');
+    poll(r.id);
+  }catch(err){done(); $('bar').style.display='none'; msg(err.message,'err');}
+}
+$('f').onsubmit=e=>{ e.preventDefault(); start(false); };
+
+$('list').onclick=e=>{ const a=e.target.closest('[data-reveal]'); if(!a) return; e.preventDefault(); post('/api/reveal/'+a.dataset.reveal,{}).catch(err=>msg(err.message,'err')); };
+
+function done(){ $('go').disabled=false; $('bar').classList.remove('indet'); }
+
+async function poll(id){
+  const s=await fetch('/api/status/'+id).then(r=>r.json());
+  if(s.status==='error'){ done(); $('bar').style.display='none'; return msg(s.error||'Download failed','err'); }
+  if(s.status==='done'){
+    done(); ring(100);
+    $('hist').hidden=false;
+    if(s.saved_to){
+      msg('Done! Saved in your Downloads folder.','ok');
+      $('list').insertAdjacentHTML('afterbegin',`<li>${s.thumbnail?`<img src="${esc(s.thumbnail)}" alt="">`:''}<span>${esc(s.title)}</span><a href="#" data-reveal="${esc(id)}">Show in Finder</a></li>`);
+    }else{
+      msg('Done! Your download is starting.','ok');
+      location.href='/api/file/'+id;
+      $('list').insertAdjacentHTML('afterbegin',`<li><span>${esc(s.title)}</span><a href="/api/file/${esc(id)}">Save again</a></li>`);
+    }
+    return;
+  }
+  if(s.percent!=null && s.status==='downloading'){ $('bar').classList.remove('indet'); ring(s.percent); }
+  msg(s.status==='processing'?'Finishing up (merging audio & video)…':
+      s.status==='downloading'?`Downloading ${s.percent??''}%  ${s.speed?'· '+s.speed:''}  ${s.eta?'· '+s.eta+' left':''}`:'Starting…');
+  setTimeout(()=>poll(id),700);
+}
+}
+</script>
+</body>
+</html>

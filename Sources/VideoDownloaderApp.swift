@@ -1,0 +1,386 @@
+// Video Downloader for Mac, by Janeesh Jaleel (github.com/janeeshjaleel).
+// The app's own window: it runs Resources/app/start.sh (the old "Start Video Downloader.command"
+// setup), shows its progress, then shows the downloader inside the window (no browser tab).
+// Quitting the app stops the downloader.
+import AppKit
+import WebKit
+
+@main
+struct VideoDownloaderMain {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        app.run()
+        _ = delegate
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+    private var window: NSWindow!
+    private let statusLabel = NSTextField(wrappingLabelWithString: "Starting Video Downloader…")
+    private var restartButton: NSButton!
+    private var detailsButton: NSButton!
+    private var logScroll: NSScrollView!
+    private var logView: NSTextView!
+    private var webView: WKWebView!
+    private var process: Process?
+    private var serverURL: URL?
+    private var output = ""
+    private var quitting = false
+    private var loadTries = 0
+    // A new random key at every launch, so only this window can use the downloader.
+    private var key = ""
+
+    // Dashboard colours, matching the page (index.html)
+    private let night = NSColor(calibratedRed: 0.043, green: 0.055, blue: 0.098, alpha: 1)
+
+    private let dataDir: URL = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("Video Downloader", isDirectory: true)
+    }()
+    private let downloadsDir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        buildMenu()
+        buildWindow()
+        startServer()
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        quitting = true
+        stopServer()
+    }
+
+    // MARK: - Running the downloader
+
+    private func startServer() {
+        guard let appDir = Bundle.main.resourceURL?.appendingPathComponent("app", isDirectory: true) else {
+            setStatus("The app is damaged: its files are missing. Download it again.")
+            return
+        }
+        try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        serverURL = nil
+        output = ""
+        logView.string = ""
+        showPage(false)
+        restartButton.isEnabled = false
+        setStatus("Getting ready… The first time this takes about a minute.")
+
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = [appDir.appendingPathComponent("start.sh").path]
+        p.currentDirectoryURL = dataDir
+        var env = ProcessInfo.processInfo.environment
+        env["VD_APP_DIR"] = appDir.path
+        env["VD_DATA_DIR"] = dataDir.path
+        env["VD_SAVE_DIR"] = downloadsDir.path
+        env["VD_NO_BROWSER"] = "1" // the page shows in this window, not in a browser
+        env["PYTHONUNBUFFERED"] = "1"
+        p.environment = env
+
+        key = AppDelegate.randomKey()
+        let input = Pipe()
+        p.standardInput = input
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = pipe
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            let text = String(decoding: data, as: UTF8.self)
+            Task { @MainActor in self?.handleOutput(text) }
+        }
+        p.terminationHandler = { [weak self] proc in
+            let code = proc.terminationStatus
+            Task { @MainActor in self?.serverStopped(code) }
+        }
+        do {
+            try p.run()
+            process = p
+            // The key goes on standard input, never on the command line or in the environment.
+            input.fileHandleForWriting.write(Data((key + "\n").utf8))
+            try? input.fileHandleForWriting.close()
+        } catch {
+            setStatus("Couldn't start: \(error.localizedDescription)")
+            restartButton.isEnabled = true
+        }
+    }
+
+    private func stopServer() {
+        guard let p = process, p.isRunning else { return }
+        // Stop anything the setup started too (pip, brew), then the downloader itself.
+        let pkill = Process()
+        pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+        pkill.arguments = ["-TERM", "-P", String(p.processIdentifier)]
+        try? pkill.run()
+        pkill.waitUntilExit()
+        p.terminate()
+        let deadline = Date().addingTimeInterval(3)
+        while p.isRunning && Date() < deadline { usleep(50_000) }
+        if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+    }
+
+    private func handleOutput(_ text: String) {
+        let clean = text.replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression)
+        output += clean
+        logView.textStorage?.append(NSAttributedString(string: clean, attributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
+            .foregroundColor: NSColor(calibratedWhite: 0.75, alpha: 1),
+        ]))
+        logView.scrollToEndOfDocument(nil)
+
+        if serverURL == nil,
+           let range = output.range(of: "http://127\\.0\\.0\\.1:[0-9]+", options: .regularExpression),
+           let url = URL(string: String(output[range])) {
+            serverURL = url
+            setStatus("Ready. Videos are saved in your Downloads folder.")
+            loadTries = 0
+            webView.load(URLRequest(url: startURL(url)))
+            showPage(true)
+        }
+    }
+
+    private func serverStopped(_ code: Int32) {
+        process = nil
+        if quitting { return }
+        serverURL = nil
+        showPage(false)
+        restartButton.isEnabled = true
+        setStatus("Video Downloader stopped. The details are below. Press Start Again to try again.")
+    }
+
+    // MARK: - The page inside the window
+
+    private func isOwnPage(_ url: URL?) -> Bool {
+        guard let url, let own = serverURL else { return false }
+        return url.scheme == "http" && url.host == own.host && url.port == own.port
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+        let url = navigationAction.request.url
+        if isOwnPage(url) || url?.scheme == "about" || navigationAction.targetFrame?.isMainFrame == false {
+            decisionHandler(.allow)
+            return
+        }
+        // Anything else (a link to another site) opens in the browser, never inside the app.
+        if let url, ["http", "https"].contains(url.scheme ?? ""), navigationAction.navigationType == .linkActivated {
+            NSWorkspace.shared.open(url)
+        }
+        decisionHandler(.cancel)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void) {
+        // A video sent as a file (only if it couldn't be saved to Downloads directly) is downloaded.
+        decisionHandler(navigationResponse.canShowMIMEType ? .allow : .download)
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                  completionHandler: @escaping @MainActor @Sendable (URL?) -> Void) {
+        let name = (suggestedFilename as NSString).lastPathComponent
+        var dest = downloadsDir.appendingPathComponent(name.isEmpty ? "video" : name)
+        let base = dest.deletingPathExtension().lastPathComponent
+        let ext = dest.pathExtension
+        var n = 2
+        while FileManager.default.fileExists(atPath: dest.path) {
+            dest = downloadsDir.appendingPathComponent(ext.isEmpty ? "\(base) (\(n))" : "\(base) (\(n)).\(ext)")
+            n += 1
+        }
+        completionHandler(dest)
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        // Pop-up links open in the browser instead of a new window.
+        if let url = navigationAction.request.url, ["http", "https"].contains(url.scheme ?? ""), !isOwnPage(url) {
+            NSWorkspace.shared.open(url)
+        }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable () -> Void) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.runModal()
+        completionHandler()
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        // The page can be a moment behind the "running" line: try again for up to 15 seconds.
+        guard let url = serverURL, loadTries < 30 else { return }
+        loadTries += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, self.serverURL == url else { return }
+            self.webView.load(URLRequest(url: self.startURL(url)))
+        }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if let url = serverURL { webView.load(URLRequest(url: startURL(url))) }
+    }
+
+    private func startURL(_ base: URL) -> URL {
+        var c = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        c.path = "/"
+        c.queryItems = [URLQueryItem(name: "t", value: key)]
+        return c.url!
+    }
+
+    private static func randomKey() -> String {
+        var rng = SystemRandomNumberGenerator() // cryptographically secure on macOS
+        return (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255, using: &rng)) }.joined()
+    }
+
+    // MARK: - Buttons
+
+    @objc private func openDownloads(_ sender: Any?) {
+        NSWorkspace.shared.open(downloadsDir)
+    }
+
+    @objc private func restart(_ sender: Any?) {
+        stopServer()
+        startServer()
+    }
+
+    @objc private func toggleDetails(_ sender: Any?) {
+        guard serverURL != nil else { return }
+        let showLog = logScroll.isHidden
+        logScroll.isHidden = !showLog
+        webView.isHidden = showLog
+        detailsButton.title = showLog ? "Hide Details" : "Show Details"
+    }
+
+    // MARK: - Window and menu
+
+    private func setStatus(_ text: String) { statusLabel.stringValue = text }
+
+    private func showPage(_ show: Bool) {
+        webView.isHidden = !show
+        logScroll.isHidden = show
+        detailsButton.isEnabled = show
+        detailsButton.title = "Show Details"
+    }
+
+    private func buildWindow() {
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 720),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          backing: .buffered, defer: false)
+        window.title = "Video Downloader"
+        window.minSize = NSSize(width: 640, height: 560)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = night
+        window.setFrameAutosaveName("VideoDownloaderWindow")
+
+        let icon = NSImageView(image: NSApp.applicationIconImage)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.widthAnchor.constraint(equalToConstant: 30).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        statusLabel.font = NSFont.systemFont(ofSize: 12)
+        statusLabel.textColor = NSColor(calibratedWhite: 0.8, alpha: 1)
+        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let downloadsButton = NSButton(title: "Downloads Folder", target: self, action: #selector(openDownloads(_:)))
+        detailsButton = NSButton(title: "Show Details", target: self, action: #selector(toggleDetails(_:)))
+        restartButton = NSButton(title: "Start Again", target: self, action: #selector(restart(_:)))
+        for b in [downloadsButton, detailsButton!, restartButton!] { b.bezelStyle = .rounded; b.controlSize = .small }
+        let header = NSStackView(views: [icon, statusLabel, downloadsButton, detailsButton, restartButton])
+        header.alignment = .centerY
+        header.spacing = 10
+        header.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
+        header.translatesAutoresizingMaskIntoConstraints = false
+
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.underPageBackgroundColor = night
+        webView.translatesAutoresizingMaskIntoConstraints = false
+
+        logScroll = NSTextView.scrollableTextView()
+        logView = logScroll.documentView as? NSTextView
+        logView.isEditable = false
+        logView.backgroundColor = night
+        logView.textContainerInset = NSSize(width: 14, height: 14)
+        logScroll.backgroundColor = night
+        logScroll.translatesAutoresizingMaskIntoConstraints = false
+
+        let content = NSView()
+        content.wantsLayer = true
+        content.layer?.backgroundColor = night.cgColor
+        for v in [header, webView!, logScroll!] as [NSView] { content.addSubview(v) }
+        NSLayoutConstraint.activate([
+            header.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            header.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
+        ])
+        for v in [webView!, logScroll!] as [NSView] {
+            NSLayoutConstraint.activate([
+                v.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                v.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+                v.topAnchor.constraint(equalTo: header.bottomAnchor),
+                v.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            ])
+        }
+        window.contentView = content
+        showPage(false)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func buildMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        main.addItem(appItem)
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "About Video Downloader",
+                        action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide Video Downloader", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit Video Downloader", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+
+        // Cut, Copy and Paste make ⌘X, ⌘C and ⌘V work in the link box.
+        let editItem = NSMenuItem()
+        main.addItem(editItem)
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+
+        let windowItem = NSMenuItem()
+        main.addItem(windowItem)
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowItem.submenu = windowMenu
+        NSApp.mainMenu = main
+    }
+}

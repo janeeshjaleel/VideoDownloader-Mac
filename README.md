@@ -1,0 +1,100 @@
+# Video Downloader for Mac
+
+By **Janeesh Jaleel** ([janeeshjaleel](https://github.com/janeeshjaleel)).
+
+A Mac app with its own icon and its own window: open it, paste a video link, choose a quality,
+click **Download**. No browser tab, no Terminal window. It replaces the old
+**Start Video Downloader.command**, so there's no Terminal window and nothing to `chmod`.
+
+## Install it on your Mac (recommended: build it yourself)
+
+Building it on your own Mac from this code means macOS doesn't treat it as a download, so it opens
+straight away with no "Open Anyway" step, and you know exactly what's in it.
+
+You need: Apple's command line tools (`xcode-select --install`, one time) and Git, which comes with
+them. Then, in Terminal:
+
+```
+git clone https://github.com/janeeshjaleel/VideoDownloader-Mac.git
+cd VideoDownloader-Mac
+./install_local.sh
+```
+
+It builds the app, puts **Video Downloader** in Applications and opens it. To update later:
+`git pull` in that folder, then `./install_local.sh` again.
+(GitHub asks you to sign in for `git clone` because the repository is private.)
+
+## Or download the .dmg
+
+1. On the repository page open **Releases** and pick the newest **Video Downloader for Mac**.
+2. Download **VideoDownloader-Mac.dmg** and double-click it.
+3. In the window that opens, drag **Video Downloader** onto the **Applications** folder, then eject the disk.
+   (VideoDownloader-Mac.zip holds the same app, if you prefer a zip.)
+
+## Open it
+
+- Double-click **Video Downloader** in Applications, or open it from Launchpad or Spotlight.
+  To keep it in the Dock, right-click its Dock icon → **Options → Keep in Dock**.
+- The first time only: macOS says it can't check the app, because it isn't from the App Store.
+  Right-click the app → **Open** → **Open**. (On newer macOS: **System Settings → Privacy & Security
+  → Open Anyway**.)
+- The window shows what it's doing while it sets itself up (about a minute the first time), then
+  the downloader appears in the same window: a big paste box, a glowing Download button, a progress
+  ring, and a thumbnail of each finished video. **Show Details** shows the setup log.
+- Keep the window open while you use it. Close it, or press ⌘Q, to stop.
+- Videos are saved straight into your **Downloads** folder. The first time, macOS may ask to let
+  Video Downloader use the Downloads folder: click **Allow**.
+
+## How it's protected
+
+- Only the app's own window can use the downloader: each launch makes a new random key that
+  the app hands over privately, and anything without it (other programs, other websites) is refused.
+- The download engine and everything it needs are pinned to exact versions and checked against
+  their SHA-256 checksums (`app/requirements.lock`), from pypi.org only, as ready-made packages
+  (no build scripts run). Nothing downloads and runs a script from the internet. To update yt-dlp,
+  the lock file is regenerated with the new versions and the app rebuilt.
+- Saved files can only land in your Downloads folder, with safe file names.
+- No telemetry, no auto-start at login, no extra permissions (no entitlements).
+- The window only shows the app's own page; any other link opens in your browser instead.
+  The page loads nothing from other sites (no web fonts), apart from video thumbnails.
+- The page only answers this Mac: it listens on 127.0.0.1, and refuses requests from other websites
+  and look-alike addresses (DNS rebinding), so a web page can't start downloads behind your back.
+- Links are checked before anything downloads: only http/https, nothing on your own network,
+  no programs or archives (.dmg, .pkg, .app, .command, .zip and more), and warnings for shortened,
+  look-alike or scam-looking links.
+- Every finished file is checked by its content, not its name. Anything that isn't a real video or audio
+  file is deleted, and saved files can never run as programs.
+- Pasted links never go into a shell command; they go straight to yt-dlp.
+- Python, when missing, comes only from Homebrew, which checks its own downloads.
+- The app is signed with the hardened runtime. It isn't signed with an Apple Developer ID or
+  notarized, so a downloaded .dmg makes macOS ask you to confirm the first open. Building it yourself
+  (above) avoids that; signing and notarizing with a Developer ID (Apple Developer Program) would too.
+
+## What it needs (same as before)
+
+- **Python 3.10 or newer**: https://www.python.org/downloads/macos/ (or `brew install python`).
+  If it's missing, the app says so and opens that page.
+- Recommended: **ffmpeg** for 1080p+/best quality and MP3 audio: `brew install ffmpeg`.
+- **Deno** for YouTube: `brew install deno` (one time). The app doesn't install it itself, because
+  Homebrew sometimes builds it from source, which can take hours. Other sites work without it.
+
+The app keeps its own setup (Python environment) in `~/Library/Application Support/Video Downloader`.
+
+## Build it yourself
+
+GitHub builds and tests it on every change (`.github/workflows/build.yml`), on a Mac build machine,
+and publishes each passing build of `main` as a Release with the .dmg.
+On a Mac with Xcode's command line tools: `./build_app.sh`, then `./test_app.sh`.
+
+| File | What it is |
+| --- | --- |
+| `Sources/VideoDownloaderApp.swift` | The app's window: starts the downloader, shows it inside the window, stops it on quit |
+| `app/start.sh` | The setup the old .command did (Python, private environment, pinned yt-dlp), then runs `server.py` |
+| `app/server.py`, `app/index.html` | The downloader page itself, unchanged except where it keeps saved copies |
+| `Resources/` | The app's Info.plist and icon |
+| `LICENSE` | Copyright Janeesh Jaleel |
+| `install_local.sh` | Builds the app on your Mac and puts it in Applications |
+| `app/requirements.lock` | Exact versions and checksums of everything the downloader installs |
+| `test_app.sh` | Opens the built app, uses the page, checks the protections, then quits it |
+
+© 2026 Janeesh Jaleel. Only download videos you own or have permission to save.

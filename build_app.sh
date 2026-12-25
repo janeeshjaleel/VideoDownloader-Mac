@@ -1,0 +1,46 @@
+#!/bin/bash
+# Builds "dist/Video Downloader.app" (Apple silicon + Intel), then VideoDownloader-Mac.dmg (drag to Applications)
+# and VideoDownloader-Mac.zip. Needs a Mac with Xcode's command line tools.
+set -euo pipefail
+cd "$(dirname "$0")"
+VERSION="${VERSION:-1.0}"
+BUILD="${BUILD:-1}"
+APP="dist/Video Downloader.app"
+
+rm -rf dist build
+mkdir -p build "$APP/Contents/MacOS" "$APP/Contents/Resources/app"
+for arch in arm64 x86_64; do
+  swiftc -O -parse-as-library -target "$arch-apple-macos12" Sources/VideoDownloaderApp.swift -o "build/VideoDownloader-$arch"
+done
+lipo -create build/VideoDownloader-arm64 build/VideoDownloader-x86_64 -output "$APP/Contents/MacOS/VideoDownloader"
+
+sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" Resources/Info.plist > "$APP/Contents/Info.plist"
+plutil -lint "$APP/Contents/Info.plist"
+cp app/server.py app/index.html app/requirements.lock app/start.sh "$APP/Contents/Resources/app/"
+chmod 755 "$APP/Contents/Resources/app/start.sh"
+
+ICONSET="$(mktemp -d)/AppIcon.iconset"
+mkdir -p "$ICONSET"
+for s in 16 32 128 256 512; do
+  sips -z $s $s Resources/AppIcon.png --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
+  d=$((s * 2))
+  sips -z $d $d Resources/AppIcon.png --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+
+# Ad-hoc signature with the hardened runtime. (A Developer ID signature + notarization would remove
+# macOS's "Open Anyway" step; see README.md.)
+codesign --force --deep --options runtime --timestamp=none --sign - "$APP"
+codesign --verify --strict --verbose=2 "$APP"
+lipo -info "$APP/Contents/MacOS/VideoDownloader"
+
+cd dist
+if [ "${SKIP_DMG:-0}" = "1" ]; then ls -la; exit 0; fi
+ditto -c -k --sequesterRsrc --keepParent "Video Downloader.app" VideoDownloader-Mac.zip
+mkdir -p dmg
+cp -R "Video Downloader.app" dmg/
+ln -s /Applications dmg/Applications
+hdiutil create -volname "Video Downloader" -srcfolder dmg -ov -format UDZO VideoDownloader-Mac.dmg
+rm -rf dmg
+shasum -a 256 VideoDownloader-Mac.dmg VideoDownloader-Mac.zip | tee SHA256SUMS.txt
+ls -la

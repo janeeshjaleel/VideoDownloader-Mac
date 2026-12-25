@@ -1,0 +1,87 @@
+name: Build Mac App
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    # Intel Mac machine: GitHub's Apple-silicon Mac machines had no free capacity (the app is still built for both chips)
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          swift --version
+          python3 --version
+
+      - name: Build the app
+        env:
+          VERSION: "1.0"
+          BUILD: ${{ github.run_number }}
+        run: ./build_app.sh
+
+      - name: Test the app (open it, use the downloader page, quit it)
+        timeout-minutes: 20
+        run: bash test_app.sh
+
+      # Screenshots and test results go to the "test-results" branch (no artifact storage needed)
+      - name: Save test results to the test-results branch
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p /tmp/results && cp -r test-results/* /tmp/results/ 2>/dev/null || true
+          cd /tmp/results
+          git init -q -b test-results
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -qm "Mac app test results for ${GITHUB_SHA::7}" || exit 0
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" test-results
+
+      # A test build of a pull request, to install and try before merging (replaced on every push)
+      - name: Publish a test build for this pull request
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="test-pr${{ github.event.pull_request.number }}"
+          gh release delete "$TAG" --repo "${{ github.repository }}" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" dist/VideoDownloader-Mac.dmg dist/VideoDownloader-Mac.zip dist/SHA256SUMS.txt \
+            --repo "${{ github.repository }}" --target "${{ github.event.pull_request.head.sha }}" --prerelease --latest=false \
+            --title "Video Downloader for Mac: test build for pull request ${{ github.event.pull_request.number }}" \
+            --notes "Test build of ${GITHUB_SHA::7}, not merged yet. Open the .dmg and drag Video Downloader to Applications. Not notarized: the first time, right-click the app and choose Open."
+
+      # Also kept as a build artifact when the account's artifact storage has room
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          retention-days: 14
+          name: VideoDownloader-Mac
+          path: |
+            dist/VideoDownloader-Mac.dmg
+            dist/VideoDownloader-Mac.zip
+            test-results/
+
+      # Every build of main that passes the tests is published as a Release with the .dmg.
+      - name: Publish a Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0-build${{ github.run_number }}"
+          gh release create "$TAG" dist/VideoDownloader-Mac.dmg dist/VideoDownloader-Mac.zip dist/SHA256SUMS.txt --repo "${{ github.repository }}" --target "${{ github.sha }}" \
+            --title "Video Downloader for Mac 1.0 (build ${{ github.run_number }})" --latest \
+            --notes "Mac app for macOS 12 or later, Apple silicon and Intel. Open the .dmg and drag Video Downloader to Applications. Not notarized: the first time, right-click the app and choose Open."
