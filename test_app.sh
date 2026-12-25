@@ -59,6 +59,8 @@ else
     pass "no web browser opened: the page shows in the app's own window"
   fi
   pgrep -x VideoDownloader >/dev/null && pass "app window is running" || fail "app is not running"
+  PYV=$(grep -m1 "^Using Python" "$DATA/last-start.log" 2>/dev/null)
+  [ -n "$PYV" ] && pass "found a new enough Python by itself ($PYV)" || fail "no 'Using Python' line in the setup log"
   screencapture -x "$OUT/app-window.png" 2>/dev/null && note "screenshot of the app window saved" || note "screenshot not possible here"
   [ "$(code "http://127.0.0.1:$PORT/api/env")" = "403" ] && pass "another program without the app's key is refused" || fail "downloader answered without the key"
   [ "$(code "http://127.0.0.1:$PORT/?t=wrong-key-wrong-key-wrong-key-wrong")" = "403" ] && pass "a wrong key is refused" || fail "a wrong key was accepted"
