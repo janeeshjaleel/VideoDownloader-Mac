@@ -108,7 +108,7 @@ footer{text-align:center;color:#4f587a;font-size:12px;margin-top:22px}
     <div class="row">
       <button id="peek" class="ghost" type="button">Preview</button>
     </div>
-    <div class="preview" id="pv"><img id="thumb" alt=""><div><b id="ttl"></b><small id="meta"></small></div></div>
+    <div class="preview" id="pv"><div><b id="ttl"></b><small id="meta"></small></div></div>
     <div class="safe" id="safe">✓ No warning signs found in this link</div>
     <div class="warn" id="warn">
       <b>⚠ This link looks suspicious</b>
@@ -154,7 +154,7 @@ async function preview(){
   try{
     const i=await post('/api/info',{url});
     showWarnings(i.warnings);
-    $('thumb').src=i.thumbnail||''; $('ttl').textContent=i.title||'Untitled';
+    $('ttl').textContent=i.title||'Untitled';
     $('meta').textContent=[i.uploader,i.site,fmt(i.duration)].filter(Boolean).join(' · ');
     $('pv').style.display='flex'; msg('');
   }catch(e){msg(e.message,'err')}
@@ -197,7 +197,7 @@ async function poll(id){
     $('hist').hidden=false;
     if(s.saved_to){
       msg('Done! Saved in your Downloads folder.','ok');
-      $('list').insertAdjacentHTML('afterbegin',`<li>${s.thumbnail?`<img src="${esc(s.thumbnail)}" alt="">`:''}<span>${esc(s.title)}</span><a href="#" data-reveal="${esc(id)}">Show in Finder</a></li>`);
+      $('list').insertAdjacentHTML('afterbegin',`<li><span>${esc(s.title)}</span><a href="#" data-reveal="${esc(id)}">Show in Finder</a></li>`);
     }else{
       msg('Done! Your download is starting.','ok');
       location.href='/api/file/'+id;
@@ -206,7 +206,7 @@ async function poll(id){
     return;
   }
   if(s.percent!=null && s.status==='downloading'){ $('bar').classList.remove('indet'); ring(s.percent); }
-  msg(s.status==='processing'?'Finishing up (merging audio & video)…':
+  msg(s.status==='checking'?'Checking the link is a single, safe video…':s.status==='processing'?'Finishing up (merging audio & video)…':
       s.status==='downloading'?`Downloading ${s.percent??''}%  ${s.speed?'· '+s.speed:''}  ${s.eta?'· '+s.eta+' left':''}`:'Starting…');
   setTimeout(()=>poll(id),700);
 }

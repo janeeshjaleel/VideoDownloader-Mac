@@ -39,13 +39,27 @@ It builds the app, puts **Video Downloader** in Applications and opens it. To up
   Right-click the app → **Open** → **Open**. (On newer macOS: **System Settings → Privacy & Security
   → Open Anyway**.)
 - The window shows what it's doing while it sets itself up (about a minute the first time), then
-  the downloader appears in the same window: a big paste box, a glowing Download button, a progress
-  ring, and a thumbnail of each finished video. **Show Details** shows the setup log.
+  the downloader appears in the same window: a big paste box, a glowing Download button and a
+  progress ring. **Show Details** shows the setup log.
 - Keep the window open while you use it. Close it, or press ⌘Q, to stop.
 - Videos are saved straight into your **Downloads** folder. The first time, macOS may ask to let
   Video Downloader use the Downloads folder: click **Allow**.
 
 ## How it's protected
+
+**Video only.** It saves the video file and nothing else: no subtitles, thumbnails, descriptions,
+info files, comments or playlists, and it shows no thumbnail pictures, so the window fetches
+nothing from the internet. Any extra file that turns up is deleted, and exactly one file reaches
+Downloads.
+
+**Checked before and after downloading.**
+1. Before anything downloads: only secure `https://` links, never your own computer or network, and
+   the link must lead to one single video whose file type is a video type, never a playlist,
+   program, script, installer or archive. Sites that aren't well-known video sites need your OK.
+2. The video then downloads into a private folder, and before it's moved to Downloads it's checked
+   inside: it must really be a video by its contents (not a program or script with a video's name),
+   an MP4 must have nothing hidden inside or after it, and, with ffmpeg installed, it may hold only
+   picture and sound (no attached files). Anything that fails is deleted and the app says why.
 
 - Only the app's own window can use the downloader: each launch makes a new random key that
   the app hands over privately, and anything without it (other programs, other websites) is refused.
@@ -56,14 +70,10 @@ It builds the app, puts **Video Downloader** in Applications and opens it. To up
 - Saved files can only land in your Downloads folder, with safe file names.
 - No telemetry, no auto-start at login, no extra permissions (no entitlements).
 - The window only shows the app's own page; any other link opens in your browser instead.
-  The page loads nothing from other sites (no web fonts), apart from video thumbnails.
+  The page loads nothing from other sites.
 - The page only answers this Mac: it listens on 127.0.0.1, and refuses requests from other websites
   and look-alike addresses (DNS rebinding), so a web page can't start downloads behind your back.
-- Links are checked before anything downloads: only http/https, nothing on your own network,
-  no programs or archives (.dmg, .pkg, .app, .command, .zip and more), and warnings for shortened,
-  look-alike or scam-looking links.
-- Every finished file is checked by its content, not its name. Anything that isn't a real video or audio
-  file is deleted, and saved files can never run as programs.
+- Warnings for shortened, look-alike or scam-looking links, and saved files can never run as programs.
 - Pasted links never go into a shell command; they go straight to yt-dlp.
 - Python, when missing, comes only from Homebrew, which checks its own downloads.
 - The app is signed with the hardened runtime. It isn't signed with an Apple Developer ID or
@@ -95,6 +105,7 @@ On a Mac with Xcode's command line tools: `./build_app.sh`, then `./test_app.sh`
 | `LICENSE` | Copyright Janeesh Jaleel |
 | `install_local.sh` | Builds the app on your Mac and puts it in Applications |
 | `app/requirements.lock` | Exact versions and checksums of everything the downloader installs |
+| `tests/test_safety.py` | Checks the safety rules with disguised programs, hidden extras and attachments |
 | `test_app.sh` | Opens the built app, uses the page, checks the protections, then quits it |
 
 © 2026 Janeesh Jaleel. Only download videos you own or have permission to save.

@@ -83,13 +83,16 @@ if [ -x "$PY" ]; then
   [ "$(code -c "$JAR" "$B/?t=$TK")" = "303" ] && pass "the right key opens the downloader" || fail "the right key was refused"
   curl -sf -b "$JAR" "$B/" | grep -qi "<html" && pass "downloader page loads" || fail "downloader page did not load"
   curl -sf -b "$JAR" -D - "$B/" -o /dev/null | grep -qi "content-security-policy" && pass "page has a strict content security policy" || fail "no content security policy"
-  X=$(curl -s -b "$JAR" -H 'Content-Type: application/json' -d '{"url":"http://127.0.0.1/evil.command"}' "$B/api/download")
-  echo "$X" | grep -q "blocked" && pass "link to this computer / a program file is blocked" || fail "unsafe link was not blocked: $X"
+  X=$(curl -s -b "$JAR" -H 'Content-Type: application/json' -d '{"url":"https://127.0.0.1/evil.command"}' "$B/api/download")
+  echo "$X" | grep -qi "blocked" && pass "link to this computer / a program file is blocked" || fail "unsafe link was not blocked: $X"
+  X=$(curl -s -b "$JAR" -H 'Content-Type: application/json' -d '{"url":"http://www.youtube.com/watch?v=jNQXAC9IVRw"}' "$B/api/download")
+  echo "$X" | grep -q "https" && pass "plain http links are refused" || fail "http link was not refused: $X"
   X=$(curl -s -b "$JAR" -H 'Content-Type: application/json' -d '{"url":"file:///etc/passwd"}' "$B/api/download")
   echo "$X" | grep -q "Only http" && pass "file:// links are blocked" || fail "file link was not blocked: $X"
   [ "$(code -b "$JAR" -X POST -H 'Content-Type: application/json' -H 'Origin: https://evil.example' -d '{"url":"https://example.com"}' "$B/api/download")" = "403" ] && pass "requests from other websites are refused" || fail "request from another website was accepted"
   [ "$(code -b "$JAR" -H 'Host: evil.example' "$B/api/env")" = "403" ] && pass "DNS-rebinding trick is refused" || fail "wrong Host header was accepted"
 
+  BEFORE=$(ls -A "$HOME/Downloads" 2>/dev/null | wc -l | tr -d ' ')
   U="https://archive.org/details/Popeye_forPresident"
   X=$(curl -s -b "$JAR" -H 'Content-Type: application/json' -d "{\"url\":\"$U\",\"quality\":\"360\",\"confirmed\":true}" "$B/api/download")
   ID=$(echo "$X" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("id",""))' 2>/dev/null)
@@ -104,12 +107,23 @@ if [ -x "$PY" ]; then
   if echo "$ST" | grep -q '"status":"done"'; then
     pass "real download from archive.org worked"
     echo "$ST" | grep -q '"saved_to":".*/Downloads/' && pass "video was saved in the Downloads folder ($ST)" || fail "video was not saved in Downloads: $ST"
+    AFTER=$(ls -A "$HOME/Downloads" | wc -l | tr -d ' ')
+    [ $((AFTER - BEFORE)) -eq 1 ] && pass "exactly one file was added to Downloads (the video, no extras)" || fail "Downloads got $((AFTER - BEFORE)) new files"
+    ls -A "$HOME/Downloads" | grep -qiE '\.(vtt|srt|jpg|webp|png|json|description)$' && fail "an extra file (subtitles, picture or info) reached Downloads" || pass "no subtitles, pictures or info files in Downloads"
+    LEFT=$(ls -A "$DATA/downloads" 2>/dev/null | wc -l | tr -d ' ')
+    [ "$LEFT" = "0" ] && pass "the private work folder was emptied" || fail "work folder still holds $LEFT item(s)"
   else
     note "real download from archive.org did not finish (depends on the site): ${ST:-$X}"
   fi
   kill $SPID 2>/dev/null
 else
   fail "the app's Python environment wasn't set up"
+fi
+
+# ---- Safety checks without the internet (programs disguised as videos, hidden extras, attachments) ----
+if [ -x "$PY" ]; then
+  "$PY" -I tests/test_safety.py > "$OUT/safety.txt" 2>&1 && pass "safety checks all passed (see safety.txt)" || fail "safety checks failed: $(tail -3 "$OUT/safety.txt")"
+  cat "$OUT/safety.txt"
 fi
 
 # ---- 4. Quit like Cmd-Q, and check the downloader stopped too ----
