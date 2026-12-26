@@ -34,12 +34,29 @@ codesign --force --deep --options runtime --timestamp=none --sign - "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 lipo -info "$APP/Contents/MacOS/VideoDownloader"
 
+# The uninstaller: a small app that moves Video Downloader and its setup files to the Trash
+UNI="dist/Uninstall Video Downloader.app"
+osacompile -o "$UNI" uninstaller/Uninstall.applescript
+cp uninstaller/uninstall.sh "$UNI/Contents/Resources/uninstall.sh"
+chmod 755 "$UNI/Contents/Resources/uninstall.sh"
+cp "$APP/Contents/Resources/AppIcon.icns" "$UNI/Contents/Resources/applet.icns"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.janeeshjaleel.videodownloader.uninstaller" "$UNI/Contents/Info.plist" 2>/dev/null \
+  || /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string com.janeeshjaleel.videodownloader.uninstaller" "$UNI/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :NSHumanReadableCopyright string © 2026 Janeesh Jaleel" "$UNI/Contents/Info.plist" 2>/dev/null || true
+codesign --force --deep --options runtime --timestamp=none --sign - "$UNI"
+codesign --verify --strict --verbose=2 "$UNI"
+
 cd dist
 if [ "${SKIP_DMG:-0}" = "1" ]; then ls -la; exit 0; fi
 ditto -c -k --sequesterRsrc --keepParent "Video Downloader.app" VideoDownloader-Mac.zip
 mkdir -p dmg
 cp -R "Video Downloader.app" dmg/
+cp -R "Uninstall Video Downloader.app" dmg/
+cp "../installer/Install Video Downloader.command" dmg/
+chmod 755 "dmg/Install Video Downloader.command"
 ln -s /Applications dmg/Applications
+# python.org's official Python installer, when the build fetched one (PYTHON_PKG_DIR)
+if [ -n "${PYTHON_PKG_DIR:-}" ]; then cp "$PYTHON_PKG_DIR"/*.pkg dmg/; fi
 hdiutil create -volname "Video Downloader" -srcfolder dmg -ov -format UDZO VideoDownloader-Mac.dmg
 rm -rf dmg
 shasum -a 256 VideoDownloader-Mac.dmg VideoDownloader-Mac.zip | tee SHA256SUMS.txt

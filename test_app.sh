@@ -28,6 +28,26 @@ codesign -d --entitlements - "$APP" 2>/dev/null | grep -q "<key>" && fail "app h
 ARCHS=$(lipo -archs "$APP/Contents/MacOS/VideoDownloader")
 [[ "$ARCHS" == *arm64* && "$ARCHS" == *x86_64* ]] && pass "runs on Apple silicon and Intel ($ARCHS)" || fail "architectures: $ARCHS"
 [ -f dist/VideoDownloader-Mac.dmg ] && hdiutil verify dist/VideoDownloader-Mac.dmg >/dev/null 2>&1 && pass "installer disk image (.dmg) is valid" || fail "disk image missing or damaged"
+MNT=$(mktemp -d)
+if hdiutil attach -nobrowse -readonly -mountpoint "$MNT" dist/VideoDownloader-Mac.dmg >/dev/null 2>&1; then
+  ls -1 "$MNT" | tee -a "$R"
+  [ -d "$MNT/Video Downloader.app" ] && pass ".dmg has Video Downloader" || fail ".dmg is missing the app"
+  [ -d "$MNT/Uninstall Video Downloader.app" ] && pass ".dmg has the uninstaller" || fail ".dmg is missing the uninstaller"
+  [ -x "$MNT/Install Video Downloader.command" ] && pass ".dmg has the installer" || fail ".dmg is missing the installer"
+  [ -L "$MNT/Applications" ] && pass ".dmg has the Applications shortcut" || fail ".dmg is missing the Applications shortcut"
+  if [ -n "${PYTHON_PKG_DIR:-}" ]; then
+    P=$(ls "$MNT"/Install\ Python*.pkg 2>/dev/null | head -1)
+    if [ -n "$P" ] && pkgutil --check-signature "$P" | grep -q "Python Software Foundation"; then
+      pass ".dmg has python.org's Python installer, signed by the Python Software Foundation ($(basename "$P"))"
+    else
+      fail ".dmg is missing a correctly signed Python installer"
+    fi
+  fi
+  codesign --verify --strict "$MNT/Uninstall Video Downloader.app" && pass "uninstaller signature is valid" || fail "uninstaller signature is invalid"
+  hdiutil detach "$MNT" >/dev/null 2>&1
+else
+  fail "couldn't open the .dmg"
+fi
 [ -f "$APP/Contents/Resources/AppIcon.icns" ] && pass "app icon is in the bundle" || fail "app icon missing"
 for f in server.py index.html requirements.lock start.sh; do
   [ -f "$RES/$f" ] || fail "missing $f in the bundle"
@@ -59,7 +79,16 @@ else
     pass "no web browser opened: the page shows in the app's own window"
   fi
   pgrep -x VideoDownloader >/dev/null && pass "app window is running" || fail "app is not running"
+  PYV=$(grep -m1 "^Using Python" "$DATA/last-start.log" 2>/dev/null)
+  [ -n "$PYV" ] && pass "found a new enough Python by itself ($PYV)" || fail "no 'Using Python' line in the setup log"
   screencapture -x "$OUT/app-window.png" 2>/dev/null && note "screenshot of the app window saved" || note "screenshot not possible here"
+  # Night look: switch the Mac to Dark appearance and take a second picture, then switch back
+  if osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' >/dev/null 2>&1; then
+    sleep 3; screencapture -x "$OUT/app-window-dark.png" 2>/dev/null && note "screenshot in Dark appearance saved"
+    osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' >/dev/null 2>&1
+  else
+    note "couldn't switch the build machine to Dark appearance for a second picture"
+  fi
   [ "$(code "http://127.0.0.1:$PORT/api/env")" = "403" ] && pass "another program without the app's key is refused" || fail "downloader answered without the key"
   [ "$(code "http://127.0.0.1:$PORT/?t=wrong-key-wrong-key-wrong-key-wrong")" = "403" ] && pass "a wrong key is refused" || fail "a wrong key was accepted"
   LAN=$(ipconfig getifaddr en0 2>/dev/null)
@@ -83,13 +112,16 @@ if [ -x "$PY" ]; then
   [ "$(code -c "$JAR" "$B/?t=$TK")" = "303" ] && pass "the right key opens the downloader" || fail "the right key was refused"
   curl -sf -b "$JAR" "$B/" | grep -qi "<html" && pass "downloader page loads" || fail "downloader page did not load"
   curl -sf -b "$JAR" -D - "$B/" -o /dev/null | grep -qi "content-security-policy" && pass "page has a strict content security policy" || fail "no content security policy"
-  X=$(curl -s -b "$JAR" -H 'Content-Type: application/json' -d '{"url":"http://127.0.0.1/evil.command"}' "$B/api/download")
-  echo "$X" | grep -q "blocked" && pass "link to this computer / a program file is blocked" || fail "unsafe link was not blocked: $X"
+  X=$(curl -s -b "$JAR" -H 'Content-Type: application/json' -d '{"url":"https://127.0.0.1/evil.command"}' "$B/api/download")
+  echo "$X" | grep -qi "blocked" && pass "link to this computer / a program file is blocked" || fail "unsafe link was not blocked: $X"
+  X=$(curl -s -b "$JAR" -H 'Content-Type: application/json' -d '{"url":"http://www.youtube.com/watch?v=jNQXAC9IVRw"}' "$B/api/download")
+  echo "$X" | grep -q "https" && pass "plain http links are refused" || fail "http link was not refused: $X"
   X=$(curl -s -b "$JAR" -H 'Content-Type: application/json' -d '{"url":"file:///etc/passwd"}' "$B/api/download")
   echo "$X" | grep -q "Only http" && pass "file:// links are blocked" || fail "file link was not blocked: $X"
   [ "$(code -b "$JAR" -X POST -H 'Content-Type: application/json' -H 'Origin: https://evil.example' -d '{"url":"https://example.com"}' "$B/api/download")" = "403" ] && pass "requests from other websites are refused" || fail "request from another website was accepted"
   [ "$(code -b "$JAR" -H 'Host: evil.example' "$B/api/env")" = "403" ] && pass "DNS-rebinding trick is refused" || fail "wrong Host header was accepted"
 
+  BEFORE=$(ls -A "$HOME/Downloads" 2>/dev/null | wc -l | tr -d ' ')
   U="https://archive.org/details/Popeye_forPresident"
   X=$(curl -s -b "$JAR" -H 'Content-Type: application/json' -d "{\"url\":\"$U\",\"quality\":\"360\",\"confirmed\":true}" "$B/api/download")
   ID=$(echo "$X" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("id",""))' 2>/dev/null)
@@ -104,12 +136,23 @@ if [ -x "$PY" ]; then
   if echo "$ST" | grep -q '"status":"done"'; then
     pass "real download from archive.org worked"
     echo "$ST" | grep -q '"saved_to":".*/Downloads/' && pass "video was saved in the Downloads folder ($ST)" || fail "video was not saved in Downloads: $ST"
+    AFTER=$(ls -A "$HOME/Downloads" | wc -l | tr -d ' ')
+    [ $((AFTER - BEFORE)) -eq 1 ] && pass "exactly one file was added to Downloads (the video, no extras)" || fail "Downloads got $((AFTER - BEFORE)) new files"
+    ls -A "$HOME/Downloads" | grep -qiE '\.(vtt|srt|jpg|webp|png|json|description)$' && fail "an extra file (subtitles, picture or info) reached Downloads" || pass "no subtitles, pictures or info files in Downloads"
+    LEFT=$(ls -A "$DATA/downloads" 2>/dev/null | wc -l | tr -d ' ')
+    [ "$LEFT" = "0" ] && pass "the private work folder was emptied" || fail "work folder still holds $LEFT item(s)"
   else
     note "real download from archive.org did not finish (depends on the site): ${ST:-$X}"
   fi
   kill $SPID 2>/dev/null
 else
   fail "the app's Python environment wasn't set up"
+fi
+
+# ---- Safety checks without the internet (programs disguised as videos, hidden extras, attachments) ----
+if [ -x "$PY" ]; then
+  "$PY" -I tests/test_safety.py > "$OUT/safety.txt" 2>&1 && pass "safety checks all passed (see safety.txt)" || fail "safety checks failed: $(tail -3 "$OUT/safety.txt")"
+  cat "$OUT/safety.txt"
 fi
 
 # ---- 4. Quit like Cmd-Q, and check the downloader stopped too ----
@@ -122,6 +165,42 @@ else
   pass "quitting the app stops the downloader"
 fi
 pgrep -f "Resources/app/server.py" >/dev/null && fail "server.py still running after quit" || true
+
+# ---- 5. The installer: run it on a copy marked as downloaded, check the flag is cleared ----
+STAGE=$(mktemp -d)
+cp -R "$APP" "$STAGE/"
+cp "installer/Install Video Downloader.command" "$STAGE/"
+xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$STAGE/Video Downloader.app"
+xattr -p com.apple.quarantine "$STAGE/Video Downloader.app" >/dev/null 2>&1 && note "test copy is marked as downloaded"
+if VD_NO_OPEN=1 bash "$STAGE/Install Video Downloader.command" </dev/null | tee -a "$R"; then
+  [ -d "/Applications/Video Downloader.app" ] && pass "installer put the app in Applications" || fail "installer didn't install the app"
+  xattr -r "/Applications/Video Downloader.app" 2>/dev/null | grep -q com.apple.quarantine \
+    && fail "installed app still has the download flag" || pass "installer cleared the download flag on the installed app"
+  codesign --verify --strict "/Applications/Video Downloader.app" && pass "installed app's signature is intact" || fail "installed app's signature is broken"
+else
+  fail "installer failed"
+fi
+# A changed app must be refused
+TAMP=$(mktemp -d); cp -R "$APP" "$TAMP/"; cp "$STAGE/Install Video Downloader.command" "$TAMP/"
+echo "# changed" >> "$TAMP/Video Downloader.app/Contents/Resources/app/server.py"
+if VD_NO_OPEN=1 bash "$TAMP/Install Video Downloader.command" </dev/null >/dev/null 2>&1; then
+  fail "installer accepted a changed app"
+else
+  pass "installer refuses an app that was changed after it was built"
+fi
+rm -rf "$STAGE" "$TAMP"
+
+# ---- 6. The uninstaller: run its script on the installed copy, check it's all gone ----
+touch "$HOME/Downloads/keep-me-test.mp4"
+if bash "dist/Uninstall Video Downloader.app/Contents/Resources/uninstall.sh" "$HOME" | tee -a "$R"; then
+  [ ! -e "/Applications/Video Downloader.app" ] && pass "uninstaller removed the app" || fail "app still in Applications"
+  [ ! -e "$DATA" ] && pass "uninstaller removed the setup files" || fail "setup files still there"
+  ls "$HOME/.Trash" | grep -q "Video Downloader" && pass "removed items are in the Trash (can be put back)" || fail "removed items aren't in the Trash"
+  [ -e "$HOME/Downloads/keep-me-test.mp4" ] && pass "uninstaller kept the videos in Downloads" || fail "uninstaller touched Downloads"
+else
+  fail "uninstaller script failed"
+fi
+rm -f "$HOME/Downloads/keep-me-test.mp4"
 rm -f "$JAR"
 
 echo "----"; cat "$R"

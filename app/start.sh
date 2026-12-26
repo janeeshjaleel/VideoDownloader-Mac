@@ -22,31 +22,31 @@ echo "Starting Video Downloader ($(date))"
 fail() { echo ""; echo "$1"; exit 1; }
 
 # ---- 1. Find Python 3.10 or newer (macOS's built-in 3.9 is too old for YouTube) ----
+# Looks everywhere Python is usually installed (python.org, Homebrew, PATH), checks each one's
+# real version and uses the newest that is 3.10 or later. Nothing is installed from here.
 find_python() {
-  for v in 3.14 3.13 3.12 3.11 3.10; do
-    for p in "python$v" "/opt/homebrew/bin/python$v" "/usr/local/bin/python$v" \
-             "/Library/Frameworks/Python.framework/Versions/$v/bin/python3"; do
-      if command -v "$p" >/dev/null 2>&1; then command -v "$p"; return; fi
-    done
+  local best="" bestv=0 c v
+  local cands=()
+  for c in /Library/Frameworks/Python.framework/Versions/*/bin/python3 \
+           /opt/homebrew/bin/python3 /opt/homebrew/bin/python3.[0-9]* /opt/homebrew/opt/python@3*/bin/python3 \
+           /usr/local/bin/python3 /usr/local/bin/python3.[0-9]* /usr/local/opt/python@3*/bin/python3 \
+           "$HOME/.pyenv/shims/python3" "$(command -v python3 2>/dev/null)"; do
+    case "$c" in *-config|*t) continue ;; esac   # skip helper scripts and free-threaded builds
+    [ -x "$c" ] && cands+=("$c")
   done
-  if command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,10) else 1)' 2>/dev/null; then
-    command -v python3
-  fi
+  for c in "${cands[@]}"; do
+    v=$("$c" -c 'import sys, venv, ensurepip; print(sys.version_info[0]*100 + sys.version_info[1])' </dev/null 2>/dev/null) || continue
+    if [ "$v" -ge 310 ] && [ "$v" -gt "$bestv" ]; then best="$c"; bestv="$v"; fi
+  done
+  echo "$best"
 }
 
 PY="$(find_python)"
 if [ -z "$PY" ]; then
-  if command -v brew >/dev/null 2>&1; then
-    echo "Your Mac's Python is too old (needs 3.10+). Installing Python 3.12 with Homebrew (one time)..."
-    brew install python@3.12 </dev/null || fail "Installing Python with Homebrew failed."
-    PY="$(find_python)"
-  fi
-fi
-if [ -z "$PY" ]; then
-  echo "This app needs Python 3.10 or newer (your Mac has 3.9)."
-  echo "Install it from:  https://www.python.org/downloads/macos/"
-  echo "(Download the latest 'macOS 64-bit universal2 installer', run it, then open this app again.)"
-  open "https://www.python.org/downloads/macos/"
+  FOUND=$(/usr/bin/python3 --version 2>/dev/null </dev/null || echo "none")
+  echo "This app needs Python 3.10 or newer, and none was found. (Built-in Python: $FOUND)"
+  echo "Install it from python.org: https://www.python.org/downloads/macos/"
+  echo "(Download the latest 'macOS 64-bit universal2 installer', run it, then press Start Again.)"
   exit 1
 fi
 echo "Using $("$PY" --version)"

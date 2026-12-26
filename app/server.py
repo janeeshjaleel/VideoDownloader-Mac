@@ -50,8 +50,10 @@ def check_url(url: str):
     if len(url) > 2000:
         return "That link is unusually long.", []
     p = urlparse(url)
-    if p.scheme not in ("http", "https"):
-        return "Only http:// and https:// links are allowed.", []
+    if p.scheme == "http":
+        return "Only secure https:// links are allowed.", []
+    if p.scheme != "https":
+        return "Only https:// links are allowed.", []
     host = (p.hostname or "").lower()
     if not host:
         return "That doesn't look like a valid link.", []
@@ -73,8 +75,6 @@ def check_url(url: str):
     if path.endswith(BAD_EXT_IN_URL):
         return "This link points to a program or archive, not a video. Blocked.", []
 
-    if p.scheme == "http":
-        warnings.append("Not encrypted (http, not https).")
     if is_ip:
         warnings.append("Uses a raw IP address instead of a website name.")
     if "xn--" in host:
@@ -94,6 +94,8 @@ def check_url(url: str):
         if len(name) >= 4 and name in host:
             warnings.append(f"Mentions '{name}' but is NOT the real {k}. Possible look-alike.")
             break
+    if not is_real and not any(w.startswith("Mentions") for w in warnings):
+        warnings.append("This isn't one of the well-known video sites. Only continue if you trust it.")
     return None, warnings
 
 
@@ -140,6 +142,144 @@ def save_to_downloads(f: Path):
     except Exception as e:  # noqa: BLE001
         print(f"  Couldn't save to {SAVE_DIR}: {e}")
         return None
+
+
+# Video only: yt-dlp may fetch and save the video itself and nothing else. Every option that
+# writes or downloads an extra (subtitles, thumbnails, descriptions, info files, comments,
+# playlists, links, chapters, annotations) is switched off, here and for the info lookup.
+VIDEO_ONLY = {
+    "noplaylist": True,
+    "playlist_items": "1",
+    "writesubtitles": False,
+    "writeautomaticsub": False,
+    "writethumbnail": False,
+    "write_all_thumbnails": False,
+    "writeinfojson": False,
+    "writedescription": False,
+    "writeannotations": False,
+    "writelink": False,
+    "writeurllink": False,
+    "writewebloclink": False,
+    "writedesktoplink": False,
+    "getcomments": False,
+    "allow_playlist_files": False,
+    "embedsubtitles": False,
+    "embedthumbnail": False,
+    "mark_watched": False,
+    "cachedir": False,
+    "call_home": False,
+    "check_formats": False,
+    "quiet": True,
+    "no_warnings": True,
+}
+
+
+VIDEO_EXTS = {".mp4", ".m4v", ".mov", ".webm", ".mkv", ".mp3", ".m4a", ".aac", ".ogg", ".opus"}
+MP4_BOXES = {b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide", b"uuid", b"meta", b"moof",
+             b"mfra", b"sidx", b"styp", b"pdin", b"prft", b"emsg", b"ssix", b"udta"}
+EXEC_SIGNATURES = (b"MZ", b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe",
+                   b"PK\x03\x04", b"#!", b"\xfe\xed\xfa")
+
+
+def check_before_download(info: dict):
+    """Stage 1, before anything is downloaded: the link must be one single video (or audio) whose
+    file type is a video type, never a playlist, a program, an archive or anything else."""
+    if info.get("_type") in ("playlist", "multi_video") or info.get("entries"):
+        return "This link is a playlist. Paste the link of one video."
+    ext = "." + str(info.get("ext") or "").lower().lstrip(".")
+    if ext not in VIDEO_EXTS:
+        return f"Blocked before downloading: this link gives a '{ext}' file, which isn't a video."
+    for f in (info.get("requested_formats") or [info]):
+        url = str(f.get("url") or "")
+        if url and not url.startswith("https://"):
+            return "Blocked before downloading: the video isn't sent over a secure (https) connection."
+        if urlparse(url).path.lower().endswith(BAD_EXT_IN_URL):
+            return "Blocked before downloading: the file behind this link is a program or archive."
+    return None
+
+
+def _mp4_is_clean(path: Path) -> bool:
+    """Walk an MP4/MOV's top-level boxes: every box must be a known kind and they must fill the file
+    exactly, so nothing (like a hidden program or archive) is tacked on."""
+    size = path.stat().st_size
+    pos = 0
+    with open(path, "rb") as fh:
+        while pos < size:
+            fh.seek(pos)
+            head = fh.read(16)
+            if len(head) < 8:
+                return False
+            n = int.from_bytes(head[:4], "big")
+            kind = head[4:8]
+            if n == 1:
+                n = int.from_bytes(head[8:16], "big")
+            elif n == 0:
+                n = size - pos
+            if n < 8 or kind not in MP4_BOXES:
+                return False
+            pos += n
+    return pos == size
+
+
+def _ffprobe_ok(path: Path):
+    """If ffprobe is installed: only video and audio streams allowed (no attachments or data)."""
+    exe = shutil.which("ffprobe")
+    if not exe:
+        return True, ""
+    import json, subprocess
+    try:
+        out = subprocess.run([exe, "-v", "error", "-show_entries", "stream=codec_type", "-of", "json", str(path)],
+                             capture_output=True, text=True, timeout=60, check=True).stdout
+        kinds = {s.get("codec_type") for s in json.loads(out).get("streams", [])}
+    except Exception:  # noqa: BLE001
+        return False, "the file couldn't be read as a video"
+    if not kinds:
+        return False, "no video or audio was found in the file"
+    if not kinds <= {"video", "audio"}:
+        return False, f"the file contains more than video and audio ({', '.join(sorted(k or '?' for k in kinds))})"
+    return True, ""
+
+
+def verify_media(path: Path):
+    """Stage 2, after downloading into a private folder and before it reaches Downloads.
+    Returns None if the file is a clean video/audio file, otherwise the reason it was refused."""
+    if path.is_symlink() or not path.is_file():
+        return "it isn't a normal file"
+    if path.suffix.lower() not in VIDEO_EXTS:
+        return f"'{path.suffix}' isn't a video file type"
+    if path.stat().st_size < 1024:
+        return "the file is empty or too small to be a video"
+    with open(path, "rb") as fh:
+        head = fh.read(16)
+    if head.startswith(EXEC_SIGNATURES):
+        return "the file is a program or archive pretending to be a video"
+    if not looks_like_media(path):
+        return "the file's contents don't match a video format"
+    if path.suffix.lower() in {".mp4", ".m4v", ".mov", ".m4a"} and not _mp4_is_clean(path):
+        return "the video has extra data hidden inside or after it"
+    ok, why = _ffprobe_ok(path)
+    if not ok:
+        return why
+    return None
+
+
+def keep_only_media(out_dir: Path) -> Path:
+    """After a download, keep exactly one real video (or audio) file and delete everything else."""
+    files = [p for p in out_dir.iterdir() if p.is_file() and not p.is_symlink()]
+    if not files:
+        raise RuntimeError("Download finished but no file was produced.")
+    keep = max(files, key=lambda p: p.stat().st_size)
+    why = verify_media(keep)
+    if why:
+        shutil.rmtree(out_dir, ignore_errors=True)
+        raise RuntimeError(f"Blocked and deleted: {why}.")
+    for p in out_dir.iterdir():
+        if p != keep:
+            if p.is_dir() and not p.is_symlink():
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                p.unlink(missing_ok=True)
+    return keep
 
 
 app = Flask(__name__, static_folder=None)
@@ -202,8 +342,8 @@ def extract_with_fallback(url, opts, download):
 
 def run_job(job_id: str, url: str, quality: str):
     job = jobs[job_id]
-    out_dir = DOWNLOADS / job_id
-    out_dir.mkdir(exist_ok=True)
+    out_dir = DOWNLOADS / job_id  # private work folder; nothing reaches Downloads until it's checked
+    out_dir.mkdir(mode=0o700, exist_ok=True)
 
     def hook(d):
         if d["status"] == "downloading":
@@ -218,25 +358,21 @@ def run_job(job_id: str, url: str, quality: str):
 
     opts = {
         "outtmpl": str(out_dir / "%(title).150B.%(ext)s"),
-        "noplaylist": True,
         "progress_hooks": [hook],
-        "quiet": True,
-        "no_warnings": True,
         "restrictfilenames": False,
+        **VIDEO_ONLY,
         **format_for(quality),
     }
     try:
-        info = extract_with_fallback(url, opts, download=True)
-        job["title"] = info.get("title") or "video"
-        thumb = info.get("thumbnail") or ""
-        job["thumbnail"] = thumb if thumb.startswith("https://") else ""
-        files = [p for p in out_dir.iterdir() if p.is_file() and not p.name.endswith((".part", ".ytdl"))]
-        if not files:
-            raise RuntimeError("Download finished but no file was produced.")
-        f = max(files, key=lambda p: p.stat().st_size)
-        if not looks_like_media(f):
-            shutil.rmtree(out_dir, ignore_errors=True)
-            raise RuntimeError("Blocked: the downloaded file is not a real video/audio file, so it was deleted.")
+        job["status"] = "checking"
+        pre = extract_with_fallback(url, {k: v for k, v in opts.items() if k != "progress_hooks"}, download=False)
+        blocked = check_before_download(pre)
+        if blocked:
+            raise RuntimeError(blocked)
+        job["title"] = pre.get("title") or "video"
+        job["status"] = "starting"
+        extract_with_fallback(url, opts, download=True)
+        f = keep_only_media(out_dir)
         os.chmod(f, 0o644)  # make sure it can never run as a program
         saved = save_to_downloads(f)
         if saved:
@@ -248,6 +384,7 @@ def run_job(job_id: str, url: str, quality: str):
         job["status"] = "done"
     except Exception as e:  # noqa: BLE001
         msg = str(e).replace("\x1b[0;31mERROR:\x1b[0m ", "").replace("ERROR: ", "")
+        shutil.rmtree(out_dir, ignore_errors=True)  # nothing half-downloaded or refused is kept
         job["status"] = "error"
         job["error"] = msg[:400]
 
@@ -300,7 +437,7 @@ def safety_headers(resp):
     resp.headers["Cache-Control"] = "no-store"
     resp.headers["Content-Security-Policy"] = (
         "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' https: data:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; "
+        "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; "
         "base-uri 'none'; object-src 'none'")
     return resp
 
@@ -319,11 +456,10 @@ def info():
     if blocked:
         return jsonify(error=blocked), 400
     try:
-        i = extract_with_fallback(url, {"quiet": True, "no_warnings": True, "noplaylist": True}, download=False)
+        i = extract_with_fallback(url, dict(VIDEO_ONLY), download=False)
         return jsonify(
             warnings=warnings,
             title=i.get("title"),
-            thumbnail=(i.get("thumbnail") or "") if str(i.get("thumbnail") or "").startswith("https://") else "",
             duration=i.get("duration"),
             uploader=i.get("uploader") or i.get("channel"),
             site=i.get("extractor_key"),
@@ -348,7 +484,7 @@ def start():
         quality = "best"
     job_id = uuid.uuid4().hex[:12]
     jobs[job_id] = {"status": "starting", "percent": 0, "speed": "", "eta": "", "title": "", "file": None,
-                    "saved_to": None, "thumbnail": "", "error": None}
+                    "saved_to": None, "error": None}
     threading.Thread(target=run_job, args=(job_id, url, quality), daemon=True).start()
     return jsonify(id=job_id)
 

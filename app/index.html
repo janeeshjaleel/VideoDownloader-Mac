@@ -6,7 +6,7 @@
 <title>Video Downloader</title>
 <!-- Video Downloader for Mac, by Janeesh Jaleel. Dark "car dashboard" look; system fonts only, no outside requests. -->
 <style>
-:root{color-scheme:dark;--ink:#eef3ff;--mute:#8f9bb8;--line:rgba(255,255,255,.09);--glass:rgba(255,255,255,.045);
+:root{color-scheme:light dark;--ink:#eef3ff;--mute:#8f9bb8;--line:rgba(255,255,255,.09);--glass:rgba(255,255,255,.045);
   --pink:#ff3d7f;--violet:#8b5cff;--cyan:#38d6ff;--bad:#ff6b6b;--ok:#3ee08f;--warn:#ffb347}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
@@ -78,6 +78,22 @@ button:focus-visible{outline:3px solid var(--cyan);outline-offset:2px}
 .safe{display:none;margin-top:14px;color:var(--ok);font-weight:600;text-align:center}
 .note{font-size:12px;color:#66708c;margin-top:22px;text-align:center}
 footer{text-align:center;color:#4f587a;font-size:12px;margin-top:22px}
+/* Day look: follows the Mac's Light appearance (System Settings > Appearance, or Auto by time of day) */
+@media (prefers-color-scheme: light){
+  :root{--ink:#161a2e;--mute:#5b6480;--line:rgba(22,26,46,.12);--glass:rgba(22,26,46,.04);--ok:#12945a;--bad:#d93c3c;--warn:#b86e00;--cyan:#0a84c9}
+  body{background:radial-gradient(1200px 600px at 50% -10%,rgba(139,92,255,.16),transparent 60%),
+       radial-gradient(900px 500px at 100% 110%,rgba(255,61,127,.12),transparent 60%),
+       radial-gradient(700px 400px at 0% 100%,rgba(56,214,255,.12),transparent 60%),#f4f5fb}
+  .brand h1{background:linear-gradient(90deg,#1b1f3a,#6b3fe0 55%,#e0336f);-webkit-background-clip:text}
+  .card{background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(255,255,255,.8));box-shadow:0 24px 60px rgba(40,40,90,.14),inset 0 1px 0 #fff}
+  #url,select{background:#fff;color:var(--ink)}
+  #url::placeholder{color:#9aa1b8}
+  .ghost{background:rgba(22,26,46,.05)}
+  .ghost:hover{background:rgba(22,26,46,.1)}
+  .bar .track{stroke:rgba(22,26,46,.1)}
+  .note{color:#7a8199}
+  footer{color:#8a90a6}
+}
 @media(max-width:560px){.preview{flex-direction:column;align-items:flex-start}.preview img{width:100%}}
 </style>
 </head>
@@ -108,7 +124,7 @@ footer{text-align:center;color:#4f587a;font-size:12px;margin-top:22px}
     <div class="row">
       <button id="peek" class="ghost" type="button">Preview</button>
     </div>
-    <div class="preview" id="pv"><img id="thumb" alt=""><div><b id="ttl"></b><small id="meta"></small></div></div>
+    <div class="preview" id="pv"><div><b id="ttl"></b><small id="meta"></small></div></div>
     <div class="safe" id="safe">✓ No warning signs found in this link</div>
     <div class="warn" id="warn">
       <b>⚠ This link looks suspicious</b>
@@ -154,7 +170,7 @@ async function preview(){
   try{
     const i=await post('/api/info',{url});
     showWarnings(i.warnings);
-    $('thumb').src=i.thumbnail||''; $('ttl').textContent=i.title||'Untitled';
+    $('ttl').textContent=i.title||'Untitled';
     $('meta').textContent=[i.uploader,i.site,fmt(i.duration)].filter(Boolean).join(' · ');
     $('pv').style.display='flex'; msg('');
   }catch(e){msg(e.message,'err')}
@@ -197,7 +213,7 @@ async function poll(id){
     $('hist').hidden=false;
     if(s.saved_to){
       msg('Done! Saved in your Downloads folder.','ok');
-      $('list').insertAdjacentHTML('afterbegin',`<li>${s.thumbnail?`<img src="${esc(s.thumbnail)}" alt="">`:''}<span>${esc(s.title)}</span><a href="#" data-reveal="${esc(id)}">Show in Finder</a></li>`);
+      $('list').insertAdjacentHTML('afterbegin',`<li><span>${esc(s.title)}</span><a href="#" data-reveal="${esc(id)}">Show in Finder</a></li>`);
     }else{
       msg('Done! Your download is starting.','ok');
       location.href='/api/file/'+id;
@@ -206,7 +222,7 @@ async function poll(id){
     return;
   }
   if(s.percent!=null && s.status==='downloading'){ $('bar').classList.remove('indet'); ring(s.percent); }
-  msg(s.status==='processing'?'Finishing up (merging audio & video)…':
+  msg(s.status==='checking'?'Checking the link is a single, safe video…':s.status==='processing'?'Finishing up (merging audio & video)…':
       s.status==='downloading'?`Downloading ${s.percent??''}%  ${s.speed?'· '+s.speed:''}  ${s.eta?'· '+s.eta+' left':''}`:'Starting…');
   setTimeout(()=>poll(id),700);
 }

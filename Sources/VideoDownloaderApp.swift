@@ -34,8 +34,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     // A new random key at every launch, so only this window can use the downloader.
     private var key = ""
 
-    // Dashboard colours, matching the page (index.html)
-    private let night = NSColor(calibratedRed: 0.043, green: 0.055, blue: 0.098, alpha: 1)
+    // Window colour, matching the page (index.html): night-blue in Dark mode, soft white in Light
+    // mode. It follows the Mac's appearance, including Auto (by time of day).
+    private let night = NSColor(name: "VDBackground") { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(calibratedRed: 0.043, green: 0.055, blue: 0.098, alpha: 1)
+            : NSColor(calibratedRed: 0.957, green: 0.961, blue: 0.984, alpha: 1)
+    }
 
     private let dataDir: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -134,7 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         output += clean
         logView.textStorage?.append(NSAttributedString(string: clean, attributes: [
             .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
-            .foregroundColor: NSColor(calibratedWhite: 0.75, alpha: 1),
+            .foregroundColor: NSColor.secondaryLabelColor,
         ]))
         logView.scrollToEndOfDocument(nil)
 
@@ -287,7 +292,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         window.title = "Video Downloader"
         window.minSize = NSSize(width: 640, height: 560)
         window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .darkAqua)
         window.titlebarAppearsTransparent = true
         window.backgroundColor = night
         window.setFrameAutosaveName("VideoDownloaderWindow")
@@ -297,7 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         icon.widthAnchor.constraint(equalToConstant: 30).isActive = true
         icon.heightAnchor.constraint(equalToConstant: 30).isActive = true
         statusLabel.font = NSFont.systemFont(ofSize: 12)
-        statusLabel.textColor = NSColor(calibratedWhite: 0.8, alpha: 1)
+        statusLabel.textColor = .secondaryLabelColor
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let downloadsButton = NSButton(title: "Downloads Folder", target: self, action: #selector(openDownloads(_:)))
@@ -327,8 +331,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         logScroll.translatesAutoresizingMaskIntoConstraints = false
 
         let content = NSView()
-        content.wantsLayer = true
-        content.layer?.backgroundColor = night.cgColor
         for v in [header, webView!, logScroll!] as [NSView] { content.addSubview(v) }
         NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: content.leadingAnchor),
