@@ -81,6 +81,13 @@ else
   PYV=$(grep -m1 "^Using Python" "$DATA/last-start.log" 2>/dev/null)
   [ -n "$PYV" ] && pass "found a new enough Python by itself ($PYV)" || fail "no 'Using Python' line in the setup log"
   screencapture -x "$OUT/app-window.png" 2>/dev/null && note "screenshot of the app window saved" || note "screenshot not possible here"
+  # Night look: switch the Mac to Dark appearance and take a second picture, then switch back
+  if osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' >/dev/null 2>&1; then
+    sleep 3; screencapture -x "$OUT/app-window-dark.png" 2>/dev/null && note "screenshot in Dark appearance saved"
+    osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' >/dev/null 2>&1
+  else
+    note "couldn't switch the build machine to Dark appearance for a second picture"
+  fi
   [ "$(code "http://127.0.0.1:$PORT/api/env")" = "403" ] && pass "another program without the app's key is refused" || fail "downloader answered without the key"
   [ "$(code "http://127.0.0.1:$PORT/?t=wrong-key-wrong-key-wrong-key-wrong")" = "403" ] && pass "a wrong key is refused" || fail "a wrong key was accepted"
   LAN=$(ipconfig getifaddr en0 2>/dev/null)
