@@ -49,6 +49,20 @@ It builds the app, puts **Video Downloader** in Applications and opens it. To up
 - Videos are saved straight into your **Downloads** folder. The first time, macOS may ask to let
   Video Downloader use the Downloads folder: click **Allow**.
 
+### Install with no Open Anyway step for the app
+
+The .dmg also holds **Install Video Downloader.command**. It copies the app to Applications,
+checks the app's signature is intact (so a changed copy is refused), clears macOS's "downloaded"
+flag on that one app (`xattr -dr com.apple.quarantine`), and opens python.org's installer if the
+Mac has no Python 3.10 or newer. Start it either way:
+
+- **No prompts at all:** open Terminal, type `bash ` (with a space), drag
+  **Install Video Downloader.command** from the disk image into the window, and press Return.
+- **Double-click it:** macOS asks to allow the installer once (Privacy & Security → Open Anyway,
+  since it came in the same download), then it installs the app without asking again.
+
+This only skips Apple's check for Video Downloader itself, so only use it for this app.
+
 ## Uninstall it
 
 Open the .dmg and double-click **Uninstall Video Downloader** (the first time, macOS asks you to

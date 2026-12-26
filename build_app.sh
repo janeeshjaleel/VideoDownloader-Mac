@@ -52,6 +52,8 @@ ditto -c -k --sequesterRsrc --keepParent "Video Downloader.app" VideoDownloader-
 mkdir -p dmg
 cp -R "Video Downloader.app" dmg/
 cp -R "Uninstall Video Downloader.app" dmg/
+cp "../installer/Install Video Downloader.command" dmg/
+chmod 755 "dmg/Install Video Downloader.command"
 ln -s /Applications dmg/Applications
 # python.org's official Python installer, when the build fetched one (PYTHON_PKG_DIR)
 if [ -n "${PYTHON_PKG_DIR:-}" ]; then cp "$PYTHON_PKG_DIR"/*.pkg dmg/; fi

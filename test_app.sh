@@ -33,6 +33,7 @@ if hdiutil attach -nobrowse -readonly -mountpoint "$MNT" dist/VideoDownloader-Ma
   ls -1 "$MNT" | tee -a "$R"
   [ -d "$MNT/Video Downloader.app" ] && pass ".dmg has Video Downloader" || fail ".dmg is missing the app"
   [ -d "$MNT/Uninstall Video Downloader.app" ] && pass ".dmg has the uninstaller" || fail ".dmg is missing the uninstaller"
+  [ -x "$MNT/Install Video Downloader.command" ] && pass ".dmg has the installer" || fail ".dmg is missing the installer"
   [ -L "$MNT/Applications" ] && pass ".dmg has the Applications shortcut" || fail ".dmg is missing the Applications shortcut"
   if [ -n "${PYTHON_PKG_DIR:-}" ]; then
     P=$(ls "$MNT"/Install\ Python*.pkg 2>/dev/null | head -1)
@@ -165,8 +166,31 @@ else
 fi
 pgrep -f "Resources/app/server.py" >/dev/null && fail "server.py still running after quit" || true
 
-# ---- 5. The uninstaller: install a copy, run the uninstaller's script, check it's all gone ----
-cp -R "$APP" "/Applications/Video Downloader.app"
+# ---- 5. The installer: run it on a copy marked as downloaded, check the flag is cleared ----
+STAGE=$(mktemp -d)
+cp -R "$APP" "$STAGE/"
+cp "installer/Install Video Downloader.command" "$STAGE/"
+xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$STAGE/Video Downloader.app"
+xattr -p com.apple.quarantine "$STAGE/Video Downloader.app" >/dev/null 2>&1 && note "test copy is marked as downloaded"
+if VD_NO_OPEN=1 bash "$STAGE/Install Video Downloader.command" </dev/null | tee -a "$R"; then
+  [ -d "/Applications/Video Downloader.app" ] && pass "installer put the app in Applications" || fail "installer didn't install the app"
+  xattr -r "/Applications/Video Downloader.app" 2>/dev/null | grep -q com.apple.quarantine \
+    && fail "installed app still has the download flag" || pass "installer cleared the download flag on the installed app"
+  codesign --verify --strict "/Applications/Video Downloader.app" && pass "installed app's signature is intact" || fail "installed app's signature is broken"
+else
+  fail "installer failed"
+fi
+# A changed app must be refused
+TAMP=$(mktemp -d); cp -R "$APP" "$TAMP/"; cp "$STAGE/Install Video Downloader.command" "$TAMP/"
+echo "# changed" >> "$TAMP/Video Downloader.app/Contents/Resources/app/server.py"
+if VD_NO_OPEN=1 bash "$TAMP/Install Video Downloader.command" </dev/null >/dev/null 2>&1; then
+  fail "installer accepted a changed app"
+else
+  pass "installer refuses an app that was changed after it was built"
+fi
+rm -rf "$STAGE" "$TAMP"
+
+# ---- 6. The uninstaller: run its script on the installed copy, check it's all gone ----
 touch "$HOME/Downloads/keep-me-test.mp4"
 if bash "dist/Uninstall Video Downloader.app/Contents/Resources/uninstall.sh" "$HOME" | tee -a "$R"; then
   [ ! -e "/Applications/Video Downloader.app" ] && pass "uninstaller removed the app" || fail "app still in Applications"
