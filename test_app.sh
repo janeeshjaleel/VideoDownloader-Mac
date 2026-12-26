@@ -28,6 +28,25 @@ codesign -d --entitlements - "$APP" 2>/dev/null | grep -q "<key>" && fail "app h
 ARCHS=$(lipo -archs "$APP/Contents/MacOS/VideoDownloader")
 [[ "$ARCHS" == *arm64* && "$ARCHS" == *x86_64* ]] && pass "runs on Apple silicon and Intel ($ARCHS)" || fail "architectures: $ARCHS"
 [ -f dist/VideoDownloader-Mac.dmg ] && hdiutil verify dist/VideoDownloader-Mac.dmg >/dev/null 2>&1 && pass "installer disk image (.dmg) is valid" || fail "disk image missing or damaged"
+MNT=$(mktemp -d)
+if hdiutil attach -nobrowse -readonly -mountpoint "$MNT" dist/VideoDownloader-Mac.dmg >/dev/null 2>&1; then
+  ls -1 "$MNT" | tee -a "$R"
+  [ -d "$MNT/Video Downloader.app" ] && pass ".dmg has Video Downloader" || fail ".dmg is missing the app"
+  [ -d "$MNT/Uninstall Video Downloader.app" ] && pass ".dmg has the uninstaller" || fail ".dmg is missing the uninstaller"
+  [ -L "$MNT/Applications" ] && pass ".dmg has the Applications shortcut" || fail ".dmg is missing the Applications shortcut"
+  if [ -n "${PYTHON_PKG_DIR:-}" ]; then
+    P=$(ls "$MNT"/Install\ Python*.pkg 2>/dev/null | head -1)
+    if [ -n "$P" ] && pkgutil --check-signature "$P" | grep -q "Python Software Foundation"; then
+      pass ".dmg has python.org's Python installer, signed by the Python Software Foundation ($(basename "$P"))"
+    else
+      fail ".dmg is missing a correctly signed Python installer"
+    fi
+  fi
+  codesign --verify --strict "$MNT/Uninstall Video Downloader.app" && pass "uninstaller signature is valid" || fail "uninstaller signature is invalid"
+  hdiutil detach "$MNT" >/dev/null 2>&1
+else
+  fail "couldn't open the .dmg"
+fi
 [ -f "$APP/Contents/Resources/AppIcon.icns" ] && pass "app icon is in the bundle" || fail "app icon missing"
 for f in server.py index.html requirements.lock start.sh; do
   [ -f "$RES/$f" ] || fail "missing $f in the bundle"
@@ -138,6 +157,19 @@ else
   pass "quitting the app stops the downloader"
 fi
 pgrep -f "Resources/app/server.py" >/dev/null && fail "server.py still running after quit" || true
+
+# ---- 5. The uninstaller: install a copy, run the uninstaller's script, check it's all gone ----
+cp -R "$APP" "/Applications/Video Downloader.app"
+touch "$HOME/Downloads/keep-me-test.mp4"
+if bash "dist/Uninstall Video Downloader.app/Contents/Resources/uninstall.sh" "$HOME" | tee -a "$R"; then
+  [ ! -e "/Applications/Video Downloader.app" ] && pass "uninstaller removed the app" || fail "app still in Applications"
+  [ ! -e "$DATA" ] && pass "uninstaller removed the setup files" || fail "setup files still there"
+  ls "$HOME/.Trash" | grep -q "Video Downloader" && pass "removed items are in the Trash (can be put back)" || fail "removed items aren't in the Trash"
+  [ -e "$HOME/Downloads/keep-me-test.mp4" ] && pass "uninstaller kept the videos in Downloads" || fail "uninstaller touched Downloads"
+else
+  fail "uninstaller script failed"
+fi
+rm -f "$HOME/Downloads/keep-me-test.mp4"
 rm -f "$JAR"
 
 echo "----"; cat "$R"

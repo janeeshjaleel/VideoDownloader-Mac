@@ -27,7 +27,11 @@ It builds the app, puts **Video Downloader** in Applications and opens it. To up
 ## Or download the .dmg
 
 1. On the repository page open **Releases** and pick the newest **Video Downloader for Mac**.
-2. Download **VideoDownloader-Mac.dmg** and double-click it.
+2. Download **VideoDownloader-Mac.dmg** and double-click it. It holds four things:
+   **Video Downloader**, the **Applications** folder, **Uninstall Video Downloader** and
+   **Install Python 3.x.pkg** (python.org's own installer, checked against python.org's checksum and
+   Apple's signature when the .dmg is built).
+   If your Mac has no Python 3.10 or newer, double-click the Python installer first.
 3. In the window that opens, drag **Video Downloader** onto the **Applications** folder, then eject the disk.
    (VideoDownloader-Mac.zip holds the same app, if you prefer a zip.)
 
@@ -44,6 +48,13 @@ It builds the app, puts **Video Downloader** in Applications and opens it. To up
 - Keep the window open while you use it. Close it, or press ⌘Q, to stop.
 - Videos are saved straight into your **Downloads** folder. The first time, macOS may ask to let
   Video Downloader use the Downloads folder: click **Allow**.
+
+## Uninstall it
+
+Open the .dmg and double-click **Uninstall Video Downloader** (the first time, macOS asks you to
+allow it, like the app). It quits the app and moves the app and its setup files
+(`~/Library/Application Support/Video Downloader`) to the Trash, so you can put them back.
+Your videos in Downloads are kept. Python stays installed; remove it separately if you want.
 
 ## How it's protected
 
@@ -106,6 +117,8 @@ On a Mac with Xcode's command line tools: `./build_app.sh`, then `./test_app.sh`
 | `install_local.sh` | Builds the app on your Mac and puts it in Applications |
 | `app/requirements.lock` | Exact versions and checksums of everything the downloader installs |
 | `tests/test_safety.py` | Checks the safety rules with disguised programs, hidden extras and attachments |
+| `uninstaller/` | The uninstaller app's script |
+| `scripts/get_python_installer.py` | Fetches and checks python.org's installer for the .dmg |
 | `test_app.sh` | Opens the built app, uses the page, checks the protections, then quits it |
 
 © 2026 Janeesh Jaleel. Only download videos you own or have permission to save.

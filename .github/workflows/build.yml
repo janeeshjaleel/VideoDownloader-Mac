@@ -26,6 +26,18 @@ jobs:
           swift --version
           python3 --version
 
+      # Python for the .dmg, from python.org only. Its checksum must match python.org's, and the
+      # package must carry the Python Software Foundation's Apple signature and Apple's notarization.
+      - name: Get the official Python installer
+        run: |
+          python3 scripts/get_python_installer.py "$RUNNER_TEMP/python-pkg"
+          PKG=$(ls "$RUNNER_TEMP"/python-pkg/*.pkg)
+          pkgutil --check-signature "$PKG" | tee /tmp/pkgsig.txt
+          grep -q "Developer ID Installer: Python Software Foundation" /tmp/pkgsig.txt
+          grep -q "signed by a developer certificate issued by Apple" /tmp/pkgsig.txt
+          spctl --assess --type install -vv "$PKG"
+          echo "PYTHON_PKG_DIR=$RUNNER_TEMP/python-pkg" >> "$GITHUB_ENV"
+
       - name: Build the app
         env:
           VERSION: "1.0"
