@@ -455,6 +455,7 @@ def info():
     blocked, warnings = check_url(url)
     if blocked:
         return jsonify(error=blocked), 400
+    print(f"Looking up a video on {urlparse(url).hostname}", flush=True)
     try:
         i = extract_with_fallback(url, dict(VIDEO_ONLY), download=False)
         return jsonify(

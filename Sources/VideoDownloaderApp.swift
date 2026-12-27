@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var output = ""
     private var quitting = false
     private var loadTries = 0
+    // A video link sent by the browser extension, waiting until the page is ready.
+    private var pendingLink: String?
     // A new random key at every launch, so only this window can use the downloader.
     private var key = ""
 
@@ -50,6 +52,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         return base.appendingPathComponent("Video Downloader", isDirectory: true)
     }()
     private let downloadsDir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // The browser extension opens videodownloader://download?url=<page> (registered in Info.plist).
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleGetURL(_:withReply:)),
+                                                     forEventClass: AEEventClass(kInternetEventClass),
+                                                     andEventID: AEEventID(kAEGetURL))
+    }
+
+    @objc private func handleGetURL(_ event: NSAppleEventDescriptor, withReply reply: NSAppleEventDescriptor) {
+        guard let text = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue,
+              let link = AppDelegate.videoLink(from: text) else { return }
+        pendingLink = link
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        deliverPendingLink()
+    }
+
+    /// Accepts only videodownloader://download?url=https://… and returns the https page address.
+    /// The link is only placed in the box: nothing downloads until you press Download.
+    static func videoLink(from text: String) -> String? {
+        guard text.count <= 4096, let c = URLComponents(string: text),
+              c.scheme?.lowercased() == "videodownloader", c.host?.lowercased() == "download",
+              let value = c.queryItems?.first(where: { $0.name == "url" })?.value,
+              value.count <= 2048, let page = URL(string: value),
+              page.scheme?.lowercased() == "https", let host = page.host, !host.isEmpty,
+              page.user == nil, page.password == nil,
+              !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || $0 == " " })
+        else { return nil }
+        return page.absoluteString
+    }
+
+    private func deliverPendingLink() {
+        guard let link = pendingLink, serverURL != nil, webView != nil, !webView.isLoading,
+              isOwnPage(webView.url),
+              let data = try? JSONSerialization.data(withJSONObject: [link]),
+              let json = String(data: data, encoding: .utf8) else { return }
+        pendingLink = nil
+        // JSON-encoded, so the address can never run as code in the page.
+        webView.evaluateJavaScript("window.vdPrefill && window.vdPrefill(\(json)[0])")
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        deliverPendingLink()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
@@ -263,6 +309,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         NSWorkspace.shared.open(downloadsDir)
     }
 
+    /// Copies the browser extension to a folder that stays put (Chrome, Edge and Brave load it from
+    /// there), shows it in Finder and explains the three steps to add it.
+    @objc private func addBrowserExtension(_ sender: Any?) {
+        guard let source = Bundle.main.resourceURL?.appendingPathComponent("extension", isDirectory: true) else { return }
+        let target = dataDir.appendingPathComponent("Browser Extension", isDirectory: true)
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: dataDir, withIntermediateDirectories: true)
+            if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
+            try fm.copyItem(at: source, to: target)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Couldn't copy the browser extension."
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([target])
+        let alert = NSAlert()
+        alert.messageText = "Add the extension to Chrome, Edge or Brave"
+        alert.informativeText = """
+        The Browser Extension folder is now open in Finder.
+
+        1. In your browser, open the Extensions page (chrome://extensions, edge://extensions or brave://extensions).
+        2. Turn on Developer mode.
+        3. Click Load unpacked and choose the Browser Extension folder.
+
+        When you play a video, a small box offers to download it here. You can also click the extension's icon on any page. The first time, your browser asks to open Video Downloader: choose Open.
+        """
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+
     @objc private func restart(_ sender: Any?) {
         stopServer()
         startServer()
@@ -399,6 +478,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         viewMenu.addItem(withTitle: "Open Downloads Folder", action: #selector(openDownloads(_:)), keyEquivalent: "d").target = self
         viewMenu.addItem(withTitle: "Show or Hide Setup Details", action: #selector(toggleDetails(_:)), keyEquivalent: "l").target = self
         viewMenu.addItem(withTitle: "Restart Downloader", action: #selector(restart(_:)), keyEquivalent: "r").target = self
+        viewMenu.addItem(NSMenuItem.separator())
+        viewMenu.addItem(withTitle: "Add Browser Extension…", action: #selector(addBrowserExtension(_:)), keyEquivalent: "").target = self
         viewItem.submenu = viewMenu
 
         let windowItem = NSMenuItem()

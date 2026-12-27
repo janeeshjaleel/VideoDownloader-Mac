@@ -176,6 +176,14 @@ async function preview(){
   }catch(e){msg(e.message,'err')}
 }
 $('peek').onclick=preview;
+// A link sent from the browser extension: put it in the box and look it up. Downloading still
+// waits for you to press Download.
+window.vdPrefill=(u)=>{
+  if(typeof u!=='string'||!/^https:\/\/[^\s]+$/.test(u)||u.length>2048) return;
+  $('url').value=u; $('url').dispatchEvent(new Event('input'));
+  $('pv').style.display='none'; preview();
+  setTimeout(()=>{ if(!$('go').disabled) $('go').focus(); },50);
+};
 
 function showWarnings(w){
   $('warn').style.display='none'; $('safe').style.display='none';

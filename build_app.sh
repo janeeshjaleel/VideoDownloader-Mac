@@ -18,6 +18,7 @@ sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" Resources/Info.plist >
 plutil -lint "$APP/Contents/Info.plist"
 cp app/server.py app/index.html app/requirements.lock app/start.sh "$APP/Contents/Resources/app/"
 chmod 755 "$APP/Contents/Resources/app/start.sh"
+cp -R extension "$APP/Contents/Resources/extension"
 
 ICONSET="$(mktemp -d)/AppIcon.iconset"
 mkdir -p "$ICONSET"

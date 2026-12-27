@@ -53,6 +53,7 @@ for f in server.py index.html requirements.lock start.sh; do
   [ -f "$RES/$f" ] || fail "missing $f in the bundle"
 done
 [ -x "$RES/start.sh" ] && pass "downloader files are in the bundle" || fail "start.sh is not runnable"
+[ -f "$APP/Contents/Resources/extension/manifest.json" ] && pass "browser extension is in the bundle" || fail "browser extension missing from the bundle"
 grep -q "curl\|wget" "$RES/start.sh" && fail "setup downloads and runs a script from the internet" || pass "setup runs no script from the internet"
 
 # ---- 2. Open it the way Finder does ----
@@ -98,6 +99,28 @@ else
   fi
   ps -axww -o args= | grep -v grep | grep -q "t=[0-9a-f]\{64\}" && fail "the app's key shows in the process list" || pass "the app's key isn't visible to other programs in the process list"
   ls "$HOME/Library/LaunchAgents" 2>/dev/null | grep -qi videodownloader && fail "app installed a launch agent" || pass "app adds nothing that starts by itself (no launch agents)"
+
+  # ---- Links from the browser extension (videodownloader://download?url=...) ----
+  looks() { local n; n=$(grep -c "^Looking up a video on" "$DATA/last-start.log" 2>/dev/null); echo "${n:-0}"; }
+  B=$(looks)
+  open "videodownloader://download?url=javascript%3Aalert(1)" 2>/dev/null
+  open "videodownloader://download?url=http%3A%2F%2Fexample.com%2Fvideo" 2>/dev/null
+  open "videodownloader://download?url=file%3A%2F%2F%2Fetc%2Fpasswd" 2>/dev/null
+  open "videodownloader://other?url=https%3A%2F%2Fexample.com%2Fvideo" 2>/dev/null
+  sleep 5
+  [ "$(looks)" = "$B" ] && pass "unsafe links sent to the app are ignored (javascript:, http:, file:, wrong command)" \
+                        || fail "the app accepted an unsafe link from outside"
+  open "videodownloader://download?url=https%3A%2F%2Farchive.org%2Fdetails%2FPopeye_forPresident" && sleep 8
+  if [ "$(looks)" -gt "$B" ] && tail -5 "$DATA/last-start.log" | grep -q "Looking up a video on archive.org"; then
+    pass "a link from the browser extension opens in the app, ready to download"
+  else
+    fail "a link from the browser extension didn't reach the app"
+  fi
+  screencapture -x "$OUT/app-link-from-browser.png" 2>/dev/null && note "screenshot of a link sent from the browser saved"
+  NOW=$(ls "$HOME/Downloads" | wc -l)
+  sleep 5
+  [ "$(ls "$HOME/Downloads" | wc -l)" = "$NOW" ] && pass "a link from the browser doesn't download until you press Download" \
+                                                || fail "a link from the browser started a download by itself"
 fi
 
 # ---- 3. The same downloader, with a known test key ----
@@ -154,6 +177,18 @@ fi
 if [ -x "$PY" ]; then
   "$PY" -I tests/test_safety.py > "$OUT/safety.txt" 2>&1 && pass "safety checks all passed (see safety.txt)" || fail "safety checks failed: $(tail -3 "$OUT/safety.txt")"
   cat "$OUT/safety.txt"
+  "$PY" -I tests/test_extension.py > "$OUT/extension.txt" 2>&1 && pass "browser extension checks passed in Chrome (see extension.txt)" || fail "browser extension checks failed: $(grep FAIL "$OUT/extension.txt" | head -3)"
+  cat "$OUT/extension.txt"
+  CH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+  if [ -x "$CH" ]; then
+    T=$(mktemp -d); cp -R "$APP/Contents/Resources/extension" "$T/ext"
+    "$CH" --user-data-dir="$T/profile" --no-first-run --pack-extension="$T/ext" --no-message-box >/dev/null 2>&1 &
+    CP=$!; for i in $(seq 1 30); do [ -f "$T/ext.crx" ] && break; sleep 1; done; kill $CP 2>/dev/null
+    [ -f "$T/ext.crx" ] && pass "Chrome accepts the extension's manifest (it packs without errors)" || fail "Chrome couldn't pack the extension"
+    rm -rf "$T"
+  else
+    note "Google Chrome isn't on this machine: manifest check skipped"
+  fi
 fi
 
 # ---- 4. Quit like Cmd-Q, and check the downloader stopped too ----

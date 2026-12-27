@@ -34,6 +34,7 @@ if xattr -r "$DEST/$APP_NAME" 2>/dev/null | grep -q com.apple.quarantine; then
   fail "couldn't clear the download flag on the app."
 fi
 echo "Done: Video Downloader is in $DEST and will open without the Open Anyway step."
+echo "To get the download box in Chrome, Edge or Brave, open Video Downloader and choose View > Add Browser Extension."
 
 # Python 3.10 or newer?
 HAVE_PY=0

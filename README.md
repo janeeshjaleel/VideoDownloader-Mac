@@ -63,6 +63,23 @@ Mac has no Python 3.10 or newer. Start it either way:
 
 This only skips Apple's check for Video Downloader itself, so only use it for this app.
 
+## Browser extension (Chrome, Edge, Brave)
+
+The extension lets you download the video you're watching without copying the link.
+
+1. Open Video Downloader and choose **View > Add Browser Extension…**. A **Browser Extension** folder opens in Finder.
+2. In your browser, open the Extensions page (`chrome://extensions`, `edge://extensions` or `brave://extensions`) and turn on **Developer mode**.
+3. Click **Load unpacked** and choose the **Browser Extension** folder.
+
+On YouTube, Instagram, TikTok, X, Facebook, Vimeo, Dailymotion, Reddit and Twitch, a small box appears in the corner when a video plays: **Download this video with Video Downloader?** Click **Download**, and the app opens with the link ready. On any other site, click the extension's icon in the toolbar. The first time, the browser asks to open Video Downloader: choose **Open** (tick "Always allow" to skip this next time).
+
+How it stays safe:
+- It asks for no access to your browsing history, cookies or other tabs. It only reads the page's address, and only when you click.
+- Nothing is sent anywhere else: the address goes straight to the app on this Mac.
+- The app accepts only `https://` addresses from the extension, and it only fills the box. Nothing downloads until you press **Download** in the app.
+
+Safari and Firefox aren't supported yet: both need the extension signed by Apple or Mozilla.
+
 ## Uninstall it
 
 Open the .dmg and double-click **Uninstall Video Downloader** (the first time, macOS asks you to
