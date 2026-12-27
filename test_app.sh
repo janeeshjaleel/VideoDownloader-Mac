@@ -25,6 +25,23 @@ plutil -lint "$APP/Contents/Info.plist" >/dev/null && pass "Info.plist is valid"
 codesign --verify --strict "$APP" && pass "app signature is valid" || fail "app signature is invalid"
 codesign -d --verbose=2 "$APP" 2>&1 | grep -q "flags=.*runtime" && pass "hardened runtime is on" || fail "hardened runtime is off"
 codesign -d --entitlements - "$APP" 2>/dev/null | grep -q "<key>" && fail "app has entitlements" || pass "app asks for no extra permissions (no entitlements)"
+APPEX="$APP/Contents/PlugIns/Video Downloader Safari.appex"
+if [ -d "$APPEX" ] && codesign --verify --strict "$APPEX"; then pass "Safari extension is inside the app and its signature is valid"; else fail "Safari extension is missing or its signature is invalid"; fi
+ENT=$(codesign -d --entitlements - "$APPEX" 2>/dev/null)
+echo "$ENT" | grep -q "app-sandbox" && pass "Safari extension runs in Apple's sandbox" || fail "Safari extension isn't sandboxed"
+echo "$ENT" | grep -q "network\|files\|device" && fail "Safari extension asks for network, file or device access" || pass "Safari extension asks for no network, file or device access"
+lipo -info "$APPEX/Contents/MacOS/VideoDownloaderSafari" | grep -q "x86_64 arm64\|arm64 x86_64" && pass "Safari extension runs on Apple silicon and Intel" || fail "Safari extension isn't built for both kinds of Mac"
+[ "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$APPEX/Contents/Info.plist")" = "com.apple.Safari.web-extension" ] && pass "Safari extension is declared as a Safari web extension" || fail "Safari extension's Info.plist is wrong"
+# Apple's own converter reads the extension the way Safari does and reports anything Safari can't use.
+T=$(mktemp -d); cp -R "$APPEX/Contents/Resources" "$T/res"
+if xcrun safari-web-extension-converter "$T/res" --project-location "$T/proj" --app-name VDCheck --bundle-identifier com.example.vdcheck \
+     --macos-only --no-open --no-prompt --force > "$OUT/safari-check.txt" 2>&1; then
+  grep -qi "not supported\|warning" "$OUT/safari-check.txt" && note "Safari check notes: $(grep -i 'not supported\|warning' "$OUT/safari-check.txt" | head -3 | tr '\n' ' ')"
+  pass "Apple's Safari extension converter accepts the extension"
+else
+  fail "Apple's Safari extension converter rejected the extension: $(tail -3 "$OUT/safari-check.txt")"
+fi
+rm -rf "$T"
 ARCHS=$(lipo -archs "$APP/Contents/MacOS/VideoDownloader")
 [[ "$ARCHS" == *arm64* && "$ARCHS" == *x86_64* ]] && pass "runs on Apple silicon and Intel ($ARCHS)" || fail "architectures: $ARCHS"
 [ -f dist/VideoDownloader-Mac.dmg ] && hdiutil verify dist/VideoDownloader-Mac.dmg >/dev/null 2>&1 && pass "installer disk image (.dmg) is valid" || fail "disk image missing or damaged"
@@ -100,6 +117,9 @@ else
   ps -axww -o args= | grep -v grep | grep -q "t=[0-9a-f]\{64\}" && fail "the app's key shows in the process list" || pass "the app's key isn't visible to other programs in the process list"
   ls "$HOME/Library/LaunchAgents" 2>/dev/null | grep -qi videodownloader && fail "app installed a launch agent" || pass "app adds nothing that starts by itself (no launch agents)"
 
+  SAFARI_OK=""
+  for i in 1 2 3 4 5; do pluginkit -m -A -i com.janeeshjaleel.videodownloader.safari 2>/dev/null | grep -q videodownloader && { SAFARI_OK=1; break; }; sleep 2; done
+  [ -n "$SAFARI_OK" ] && pass "macOS registered the Safari extension when the app opened (Safari can list it)" || fail "macOS didn't register the Safari extension"
   # ---- Links from the browser extension (videodownloader://download?url=...) ----
   looks() { local n; n=$(grep -c "^Looking up a video on" "$DATA/last-start.log" 2>/dev/null); echo "${n:-0}"; }
   B=$(looks)

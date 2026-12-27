@@ -32,10 +32,16 @@
         <button class="no" type="button" aria-label="No thanks">✕</button>
       </div>`;
     root.querySelector(".go").addEventListener("click", () => {
-      const a = document.createElement("a");
-      a.href = "videodownloader://download?url=" + encodeURIComponent(location.href);
-      a.rel = "noopener";
-      a.click();
+      // Safari's version passes the address to its background script, which hands it to the app.
+      const api = typeof browser !== "undefined" ? browser : null;
+      if (api && api.runtime && api.runtime.id && /Safari\//.test(navigator.userAgent) && !/Chrom/.test(navigator.userAgent)) {
+        api.runtime.sendMessage({ download: location.href });
+      } else {
+        const a = document.createElement("a");
+        a.href = "videodownloader://download?url=" + encodeURIComponent(location.href);
+        a.rel = "noopener";
+        a.click();
+      }
       hide();
     });
     root.querySelector(".no").addEventListener("click", hide);

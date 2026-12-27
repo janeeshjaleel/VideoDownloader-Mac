@@ -4,6 +4,7 @@
 // Quitting the app stops the downloader.
 import AppKit
 import WebKit
+import SafariServices
 
 @main
 struct VideoDownloaderMain {
@@ -342,6 +343,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         alert.runModal()
     }
 
+    /// Opens Safari's Extensions settings at Video Downloader and explains the steps. The extension
+    /// isn't signed by Apple, so Safari needs "Allow Unsigned Extensions" (it resets when Safari quits).
+    @objc private func openSafariExtension(_ sender: Any?) {
+        let alert = NSAlert()
+        alert.messageText = "Turn on the Safari extension"
+        alert.informativeText = """
+        This extension isn't signed by Apple yet, so Safari needs one setting first:
+
+        1. In Safari, choose Safari > Settings > Advanced and tick "Show features for web developers".
+        2. In the Develop menu, choose Allow Unsigned Extensions and enter your Mac password.
+        3. In Safari > Settings > Extensions, tick Video Downloader, then allow it on the video sites you use.
+
+        Safari turns step 2 off each time it quits, so do step 2 again after reopening Safari.
+        """
+        alert.addButton(withTitle: "Open Safari Settings")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        SFSafariApplication.showPreferencesForExtension(withIdentifier: "com.janeeshjaleel.videodownloader.safari") { error in
+            if error != nil {
+                DispatchQueue.main.async {
+                    if let safari = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari") {
+                        NSWorkspace.shared.openApplication(at: safari, configuration: NSWorkspace.OpenConfiguration())
+                    }
+                }
+            }
+        }
+    }
+
     @objc private func restart(_ sender: Any?) {
         stopServer()
         startServer()
@@ -479,7 +508,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         viewMenu.addItem(withTitle: "Show or Hide Setup Details", action: #selector(toggleDetails(_:)), keyEquivalent: "l").target = self
         viewMenu.addItem(withTitle: "Restart Downloader", action: #selector(restart(_:)), keyEquivalent: "r").target = self
         viewMenu.addItem(NSMenuItem.separator())
-        viewMenu.addItem(withTitle: "Add Browser Extension…", action: #selector(addBrowserExtension(_:)), keyEquivalent: "").target = self
+        viewMenu.addItem(withTitle: "Add Chrome, Edge or Brave Extension…", action: #selector(addBrowserExtension(_:)), keyEquivalent: "").target = self
+        viewMenu.addItem(withTitle: "Turn On Safari Extension…", action: #selector(openSafariExtension(_:)), keyEquivalent: "").target = self
         viewItem.submenu = viewMenu
 
         let windowItem = NSMenuItem()

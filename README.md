@@ -67,7 +67,7 @@ This only skips Apple's check for Video Downloader itself, so only use it for th
 
 The extension lets you download the video you're watching without copying the link.
 
-1. Open Video Downloader and choose **View > Add Browser Extension…**. A **Browser Extension** folder opens in Finder.
+1. Open Video Downloader and choose **View > Add Chrome, Edge or Brave Extension…**. A **Browser Extension** folder opens in Finder.
 2. In your browser, open the Extensions page (`chrome://extensions`, `edge://extensions` or `brave://extensions`) and turn on **Developer mode**.
 3. Click **Load unpacked** and choose the **Browser Extension** folder.
 
@@ -78,7 +78,17 @@ How it stays safe:
 - Nothing is sent anywhere else: the address goes straight to the app on this Mac.
 - The app accepts only `https://` addresses from the extension, and it only fills the box. Nothing downloads until you press **Download** in the app.
 
-Safari and Firefox aren't supported yet: both need the extension signed by Apple or Mozilla.
+### Safari
+
+The Safari extension comes inside the app, with the same box and toolbar button. Apple hasn't signed it, so Safari needs one setting:
+
+1. In Safari, choose **Safari > Settings > Advanced** and tick **Show features for web developers**.
+2. In the **Develop** menu, choose **Allow Unsigned Extensions** and enter your Mac password.
+3. In **Safari > Settings > Extensions**, tick **Video Downloader** and allow it on the video sites you use.
+
+Video Downloader's **View > Turn On Safari Extension…** shows these steps and opens Safari's settings. Safari turns step 2 off every time it quits, so you repeat step 2 after reopening Safari. To get rid of that step for you and your friends, the app has to be signed with a paid Apple Developer account (99 US dollars a year).
+
+Firefox isn't supported: Mozilla has to sign Firefox extensions.
 
 ## Uninstall it
 
