@@ -23,6 +23,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private let statusLabel = NSTextField(wrappingLabelWithString: "Starting Video Downloader…")
     private var restartButton: NSButton!
     private var detailsButton: NSButton!
+    private var spinner: NSProgressIndicator!
+    private var splash: NSStackView!
+    private var showingLog = false
     private var logScroll: NSScrollView!
     private var logView: NSTextView!
     private var webView: WKWebView!
@@ -66,16 +69,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     private func startServer() {
         guard let appDir = Bundle.main.resourceURL?.appendingPathComponent("app", isDirectory: true) else {
-            setStatus("The app is damaged: its files are missing. Download it again.")
+            setStatus("The app is damaged: its files are missing. Download it again.", busy: false)
             return
         }
         try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
         serverURL = nil
         output = ""
         logView.string = ""
-        showPage(false)
-        restartButton.isEnabled = false
-        setStatus("Getting ready… The first time this takes about a minute.")
+        let firstRun = !FileManager.default.fileExists(atPath: dataDir.appendingPathComponent(".venv").path)
+        setStatus(firstRun ? "Setting up Video Downloader… This first start takes about a minute."
+                           : "Starting Video Downloader…", busy: true)
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
@@ -115,8 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             input.fileHandleForWriting.write(Data((key + "\n").utf8))
             try? input.fileHandleForWriting.close()
         } catch {
-            setStatus("Couldn't start: \(error.localizedDescription)")
-            restartButton.isEnabled = true
+            setStatus("Video Downloader couldn't start: \(error.localizedDescription)", busy: false)
         }
     }
 
@@ -147,7 +149,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
            let range = output.range(of: "http://127\\.0\\.0\\.1:[0-9]+", options: .regularExpression),
            let url = URL(string: String(output[range])) {
             serverURL = url
-            setStatus("Ready. Videos are saved in your Downloads folder.")
             loadTries = 0
             webView.load(URLRequest(url: startURL(url)))
             showPage(true)
@@ -158,9 +159,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         process = nil
         if quitting { return }
         serverURL = nil
-        showPage(false)
-        restartButton.isEnabled = true
-        setStatus("Video Downloader stopped. The details are below. Press Start Again to try again.")
+        // Show the last useful line of the setup messages as the reason, e.g. "needs Python 3.10".
+        let lines = output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let reason = lines.last(where: { $0.contains("needs") || $0.contains("Couldn't") || $0.contains("Install") }) ?? lines.last ?? ""
+        setStatus("Video Downloader stopped." + (reason.isEmpty ? "" : "\n\(reason)"), busy: false)
     }
 
     // MARK: - The page inside the window
@@ -267,27 +269,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     @objc private func toggleDetails(_ sender: Any?) {
-        guard serverURL != nil else { return }
-        let showLog = logScroll.isHidden
-        logScroll.isHidden = !showLog
-        webView.isHidden = showLog
-        detailsButton.title = showLog ? "Hide Details" : "Show Details"
+        showingLog.toggle()
+        refreshViews()
     }
 
     // MARK: - Window and menu
 
-    private func setStatus(_ text: String) { statusLabel.stringValue = text }
+    /// The start screen: icon, one line and a spinner while starting; a reason and two buttons if it stops.
+    private func setStatus(_ text: String, busy: Bool) {
+        statusLabel.stringValue = text
+        if busy { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        spinner.isHidden = !busy
+        restartButton.isHidden = busy
+        detailsButton.isHidden = busy
+        refreshViews()
+    }
 
-    private func showPage(_ show: Bool) {
-        webView.isHidden = !show
-        logScroll.isHidden = show
-        detailsButton.isEnabled = show
-        detailsButton.title = "Show Details"
+    private func showPage(_ show: Bool) { refreshViews() }
+
+    private func refreshViews() {
+        let pageReady = serverURL != nil
+        logScroll.isHidden = !showingLog
+        webView.isHidden = showingLog || !pageReady
+        splash.isHidden = showingLog || pageReady
+        detailsButton.title = showingLog ? "Hide Details" : "Show Details"
     }
 
     private func buildWindow() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 720),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "Video Downloader"
         window.minSize = NSSize(width: 640, height: 560)
@@ -296,23 +306,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         window.backgroundColor = night
         window.setFrameAutosaveName("VideoDownloaderWindow")
 
+        // Start screen
         let icon = NSImageView(image: NSApp.applicationIconImage)
         icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.widthAnchor.constraint(equalToConstant: 30).isActive = true
-        icon.heightAnchor.constraint(equalToConstant: 30).isActive = true
-        statusLabel.font = NSFont.systemFont(ofSize: 12)
-        statusLabel.textColor = .secondaryLabelColor
-        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        let downloadsButton = NSButton(title: "Downloads Folder", target: self, action: #selector(openDownloads(_:)))
-        detailsButton = NSButton(title: "Show Details", target: self, action: #selector(toggleDetails(_:)))
+        icon.widthAnchor.constraint(equalToConstant: 96).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 96).isActive = true
+        statusLabel.font = NSFont.systemFont(ofSize: 15, weight: .medium)
+        statusLabel.textColor = .labelColor
+        statusLabel.alignment = .center
+        statusLabel.preferredMaxLayoutWidth = 460
+        spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .regular
+        spinner.isIndeterminate = true
         restartButton = NSButton(title: "Start Again", target: self, action: #selector(restart(_:)))
-        for b in [downloadsButton, detailsButton!, restartButton!] { b.bezelStyle = .rounded; b.controlSize = .small }
-        let header = NSStackView(views: [icon, statusLabel, downloadsButton, detailsButton, restartButton])
-        header.alignment = .centerY
-        header.spacing = 10
-        header.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
-        header.translatesAutoresizingMaskIntoConstraints = false
+        restartButton.keyEquivalent = "\r"
+        detailsButton = NSButton(title: "Show Details", target: self, action: #selector(toggleDetails(_:)))
+        let buttons = NSStackView(views: [detailsButton, restartButton])
+        buttons.spacing = 10
+        splash = NSStackView(views: [icon, statusLabel, spinner, buttons])
+        splash.orientation = .vertical
+        splash.alignment = .centerX
+        splash.spacing = 18
+        splash.translatesAutoresizingMaskIntoConstraints = false
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -322,31 +338,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         webView.underPageBackgroundColor = night
         webView.translatesAutoresizingMaskIntoConstraints = false
 
+        // Setup messages: hidden unless you choose Show Details
         logScroll = NSTextView.scrollableTextView()
         logView = logScroll.documentView as? NSTextView
         logView.isEditable = false
         logView.backgroundColor = night
-        logView.textContainerInset = NSSize(width: 14, height: 14)
+        logView.textContainerInset = NSSize(width: 14, height: 34)
         logScroll.backgroundColor = night
         logScroll.translatesAutoresizingMaskIntoConstraints = false
 
         let content = NSView()
-        for v in [header, webView!, logScroll!] as [NSView] { content.addSubview(v) }
-        NSLayoutConstraint.activate([
-            header.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            header.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
-        ])
+        for v in [webView!, logScroll!, splash!] as [NSView] { content.addSubview(v) }
         for v in [webView!, logScroll!] as [NSView] {
             NSLayoutConstraint.activate([
                 v.leadingAnchor.constraint(equalTo: content.leadingAnchor),
                 v.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-                v.topAnchor.constraint(equalTo: header.bottomAnchor),
+                v.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
                 v.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             ])
         }
+        NSLayoutConstraint.activate([
+            splash.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            splash.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            splash.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -80),
+        ])
         window.contentView = content
-        showPage(false)
         window.center()
         window.makeKeyAndOrderFront(nil)
     }
@@ -376,6 +392,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = editMenu
+
+        let viewItem = NSMenuItem()
+        main.addItem(viewItem)
+        let viewMenu = NSMenu(title: "View")
+        viewMenu.addItem(withTitle: "Open Downloads Folder", action: #selector(openDownloads(_:)), keyEquivalent: "d").target = self
+        viewMenu.addItem(withTitle: "Show or Hide Setup Details", action: #selector(toggleDetails(_:)), keyEquivalent: "l").target = self
+        viewMenu.addItem(withTitle: "Restart Downloader", action: #selector(restart(_:)), keyEquivalent: "r").target = self
+        viewItem.submenu = viewMenu
 
         let windowItem = NSMenuItem()
         main.addItem(windowItem)

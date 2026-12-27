@@ -66,10 +66,17 @@ fi
 [ -x "$VPY" ] || fail "The Python environment is incomplete. Delete $DATA_DIR/.venv and open the app again."
 # Packages come only from the official Python package index (PyPI), over HTTPS
 export PIP_INDEX_URL="https://pypi.org/simple" PIP_CONFIG_FILE=/dev/null
-echo "Checking the download engine (exact versions, checksums verified)..."
-"$VPY" -m pip install -q --disable-pip-version-check --require-hashes --no-deps --only-binary :all: \
-  -r "$APP_DIR/requirements.lock" </dev/null \
-  || fail "Couldn't install what the app needs. Check the internet connection and open the app again."
+# Install the pinned packages once; later starts skip this while the lock file is unchanged.
+LOCK_SUM=$(shasum -a 256 "$APP_DIR/requirements.lock" | cut -d' ' -f1)
+if [ "$(cat "$DATA_DIR/.venv/.lock-installed" 2>/dev/null)" != "$LOCK_SUM" ]; then
+  echo "Installing the download engine (exact versions, checksums verified)..."
+  "$VPY" -m pip install -q --disable-pip-version-check --require-hashes --no-deps --only-binary :all: \
+    -r "$APP_DIR/requirements.lock" </dev/null \
+    || fail "Couldn't install what the app needs. Check the internet connection and open the app again."
+  echo "$LOCK_SUM" > "$DATA_DIR/.venv/.lock-installed"
+else
+  echo "Download engine already installed."
+fi
 echo "yt-dlp version: $("$VPY" -c 'import yt_dlp; print(yt_dlp.version.__version__)' </dev/null)"
 
 # ---- 3. Deno: yt-dlp needs it for YouTube ----

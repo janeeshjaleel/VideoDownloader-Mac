@@ -57,6 +57,7 @@ grep -q "curl\|wget" "$RES/start.sh" && fail "setup downloads and runs a script 
 
 # ---- 2. Open it the way Finder does ----
 open "$APP" && pass "app opened" || fail "app did not open"
+sleep 4; screencapture -x "$OUT/app-starting.png" 2>/dev/null && note "screenshot of the start screen saved"
 PORT=""
 for i in $(seq 1 150); do # up to 5 minutes for the first-time setup
   for p in $(seq 5050 5099); do
