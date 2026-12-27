@@ -77,12 +77,17 @@ def main():
         call("POST", S + "/url", {"url": f"http://127.0.0.1:{web}/big.html"}); time.sleep(5.5)
         report(js(HOST) is not None, "extension: offer appears when a real video plays")
         r = js(HOST.replace("return ", "const h=") + "; const b=h.getBoundingClientRect(); return [b.left,b.top,b.width,b.height]")
-        # Download is the gradient button, the second-last thing in the box; click it by position.
-        x, y = int(r[0] + r[2] - 75), int(r[1] + r[3] / 2)
-        call("POST", S + "/actions", {"actions": [{"type": "pointer", "id": "m", "parameters": {"pointerType": "mouse"},
-              "actions": [{"type": "pointerMove", "x": x, "y": y, "origin": "viewport"},
-                          {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}]}]})
-        time.sleep(1)
+        # Download is the gradient button left of the close button. The box is a closed shadow root,
+        # so find the button by clicking leftward from the close button until the hand-off happens
+        # (clicks on the label do nothing).
+        y = int(r[1] + r[3] / 2)
+        for dx in range(60, int(r[2]) - 10, 8):
+            call("POST", S + "/actions", {"actions": [{"type": "pointer", "id": "m", "parameters": {"pointerType": "mouse"},
+                  "actions": [{"type": "pointerMove", "x": int(r[0] + r[2] - dx), "y": y, "origin": "viewport"},
+                              {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}]}]})
+            time.sleep(0.3)
+            if js("return window.__handoff.length") or js(HOST) is None:
+                break
         sent = js("return window.__handoff")
         want = "videodownloader://download?url=" + urllib.parse.quote(f"http://127.0.0.1:{web}/big.html", safe="")
         report(sent == [want], f"extension: Download hands this page to the app ({sent})")
