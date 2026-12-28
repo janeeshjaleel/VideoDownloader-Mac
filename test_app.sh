@@ -213,6 +213,9 @@ if [ -x "$PY" ]; then
   if [ -f "$H" ] && [ "$(rate "$H")" = "320" ]; then pass "a video became a high quality MP3 (320 kbps) in Downloads: $(basename "$H")"; else fail "high quality MP3 failed: $S"; fi
   S=$(conv "$CT/Holiday clip.mp4" mp3_medium); M=$(saved "$S")
   if [ -f "$M" ] && [ "$(rate "$M")" = "192" ]; then pass "a video became a medium quality MP3 (192 kbps) in Downloads"; else fail "medium quality MP3 failed: $S"; fi
+  S=$(conv "$CT/Holiday clip.mp4" mp3_low); L=$(saved "$S")
+  if [ -f "$L" ] && [ "$(rate "$L")" = "128" ]; then pass "a video became a low quality MP3 (128 kbps) in Downloads"; else fail "low quality MP3 failed: $S"; fi
+  [ -f "$L" ] && [ -f "$H" ] && [ "$(stat -f%z "$L")" -lt "$(stat -f%z "$H")" ] && pass "the low quality MP3 is smaller than the high quality one" || fail "low quality MP3 isn't smaller"
   [ -f "$H" ] && ! "$FF" -hide_banner -i "$H" 2>&1 | grep -q "Video:" && pass "the MP3 holds sound only (no picture, video or extras)" || fail "the MP3 holds more than sound"
   [ -f "$CT/Holiday clip.mp4" ] && pass "the original video is left as it was" || fail "the original video was changed or removed"
   S=$(conv "$CT/No sound.mp4" mp3_high)

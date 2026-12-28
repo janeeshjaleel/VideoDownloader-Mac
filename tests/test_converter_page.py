@@ -45,6 +45,8 @@ try:
     report(js("return document.getElementById('conv').hidden===false && document.getElementById('dlpane').hidden===true"),
            "converter page: Convert to MP3 opens in the same window, in place of the download box")
     call("POST", S + f"/element/{el('#file')}/value", {"text": os.path.abspath(video)}); time.sleep(0.5)
+    report(js("return [...document.querySelectorAll('#cq option')].map(o=>o.value).join(',')") == "mp3_high,mp3_medium,mp3_low",
+           "converter page: High, Medium and Low quality are offered")
     report(os.path.basename(video) in js("return document.getElementById('fname').textContent"),
            "converter page: the chosen video's name and size show")
     js("document.getElementById('cq').value='mp3_medium'")

@@ -303,7 +303,7 @@ app.config["MAX_CONTENT_LENGTH"] = 64 * 1024  # requests are tiny; refuse anythi
 jobs = {}  # job_id -> dict(status, percent, speed, eta, title, file, error)
 
 
-MP3_BITRATES = {"mp3_high": "320k", "mp3_medium": "192k"}  # high and medium quality MP3
+MP3_BITRATES = {"mp3_high": "320k", "mp3_medium": "192k", "mp3_low": "128k"}  # high, medium and low quality MP3
 
 
 def format_for(quality: str) -> dict:
