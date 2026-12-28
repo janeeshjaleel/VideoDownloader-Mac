@@ -63,6 +63,14 @@ Mac has no Python 3.10 or newer. Start it either way:
 
 This only skips Apple's check for Video Downloader itself, so only use it for this app.
 
+## Convert a video to MP3
+
+In the same window, click **Convert to MP3** at the top. Drop a video onto the box (or click it to choose one), pick **High quality (320 kbps)** or **Medium quality (192 kbps, smaller file)**, and click **Convert to MP3**. The MP3 goes to your Downloads folder, next to your other downloads. Your original video isn't changed, and the app keeps no copy of it.
+
+The download box also offers MP3 in high or medium quality when you paste a link.
+
+How it stays safe: the file must really be a video or audio file (programs renamed as videos are refused), the converter can't reach the internet even if the file asks it to, and the MP3 keeps only the sound (no pictures, tags or extras from the original). ffmpeg, which does the converting, is installed with the rest of the app's parts from pypi.org, pinned to an exact version with its checksum.
+
 ## Browser extension (Chrome, Edge, Brave)
 
 The extension lets you download the video you're watching without copying the link.

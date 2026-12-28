@@ -77,6 +77,20 @@ button:focus-visible{outline:3px solid var(--cyan);outline-offset:2px}
 #anyway{background:linear-gradient(90deg,#ff8a3d,var(--pink))}
 .safe{display:none;margin-top:14px;color:var(--ok);font-weight:600;text-align:center}
 .note{font-size:12px;color:#66708c;margin-top:22px;text-align:center}
+/* Download / Convert to MP3 switch */
+.tabs{display:flex;gap:6px;padding:5px;margin:0 0 18px;border-radius:16px;background:rgba(0,0,0,.3);border:1px solid var(--line)}
+.tabs button{flex:1;height:42px;border-radius:12px;background:transparent;color:var(--mute);font-size:15px}
+.tabs button[aria-selected="true"]{background:linear-gradient(90deg,rgba(255,61,127,.9),rgba(139,92,255,.9));color:#fff;box-shadow:0 6px 20px rgba(139,92,255,.3)}
+.drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:150px;padding:20px;
+  border-radius:20px;border:2px dashed rgba(139,92,255,.55);background:rgba(0,0,0,.25);cursor:pointer;text-align:center;
+  transition:border-color .2s,background .2s}
+.drop:hover,.drop.over{border-color:var(--cyan);background:rgba(56,214,255,.08)}
+.drop b{font-size:17px}.drop small{color:var(--mute)}
+.drop .fname{margin-top:8px;font-weight:600;color:var(--cyan);word-break:break-all}
+.drop input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+#conv .controls{margin-top:14px}
+#cgo{flex:2 1 240px;height:54px;border-radius:16px;font-size:16px;background:linear-gradient(90deg,var(--pink),var(--violet));
+  box-shadow:0 0 0 1px rgba(255,255,255,.08) inset,0 10px 30px rgba(255,61,127,.35),0 0 40px rgba(139,92,255,.35)}
 footer{text-align:center;color:#4f587a;font-size:12px;margin-top:22px}
 /* Day look: follows the Mac's Light appearance (System Settings > Appearance, or Auto by time of day) */
 @media (prefers-color-scheme: light){
@@ -92,6 +106,8 @@ footer{text-align:center;color:#4f587a;font-size:12px;margin-top:22px}
   .ghost:hover{background:rgba(22,26,46,.1)}
   .bar .track{stroke:rgba(22,26,46,.1)}
   .note{color:#7a8199}
+  .tabs{background:rgba(22,26,46,.05)}
+  .drop{background:#fff}
   footer{color:#8a90a6}
 }
 @media(max-width:560px){.preview{flex-direction:column;align-items:flex-start}.preview img{width:100%}}
@@ -101,9 +117,14 @@ footer{text-align:center;color:#4f587a;font-size:12px;margin-top:22px}
 <main>
   <div class="brand">
     <h1>Video Downloader</h1>
-    <p>Paste a link from YouTube, Instagram, X, TikTok, Facebook, Vimeo, or a direct .mp4</p>
+    <p id="sub">Paste a link from YouTube, Instagram, X, TikTok, Facebook, Vimeo, or a direct .mp4</p>
   </div>
   <div class="card">
+    <div class="tabs" role="tablist">
+      <button id="tdl" role="tab" type="button" aria-selected="true" aria-controls="dlpane">Download</button>
+      <button id="tconv" role="tab" type="button" aria-selected="false" aria-controls="conv">Convert to MP3</button>
+    </div>
+    <div id="dlpane" role="tabpanel">
     <form id="f">
       <div class="paste">
         <input id="url" type="url" placeholder="Paste a video link…" required autocomplete="off" autofocus>
@@ -116,7 +137,8 @@ footer{text-align:center;color:#4f587a;font-size:12px;margin-top:22px}
           <option value="720">720p</option>
           <option value="480">480p</option>
           <option value="360">360p</option>
-          <option value="audio">Audio only (MP3)</option>
+          <option value="mp3_high">MP3, high quality (320 kbps)</option>
+          <option value="mp3_medium">MP3, medium quality (192 kbps)</option>
         </select>
         <button id="go" type="submit">Download</button>
       </div>
@@ -134,6 +156,22 @@ footer{text-align:center;color:#4f587a;font-size:12px;margin-top:22px}
         <button id="anyway" type="button">I trust it, download anyway</button>
       </div>
     </div>
+    </div>
+    <div id="conv" role="tabpanel" hidden>
+      <label class="drop" id="drop">
+        <input id="file" type="file" accept="video/*,audio/*,.mkv,.webm,.avi,.wmv,.flv,.mts,.m2ts,.ts">
+        <b>Drop a video here</b>
+        <small>or click to choose one from your Mac. Your original file isn't changed.</small>
+        <span class="fname" id="fname"></span>
+      </label>
+      <div class="controls">
+        <select id="cq" aria-label="MP3 quality">
+          <option value="mp3_high">High quality (320 kbps)</option>
+          <option value="mp3_medium">Medium quality (192 kbps, smaller file)</option>
+        </select>
+        <button id="cgo" type="button" disabled>Convert to MP3</button>
+      </div>
+    </div>
     <div class="bar" id="bar" role="progressbar" aria-label="Download progress">
       <svg viewBox="0 0 100 100"><defs><linearGradient id="ringGrad" x1="0" x2="1"><stop offset="0" stop-color="#ff3d7f"/><stop offset="1" stop-color="#38d6ff"/></linearGradient></defs>
         <circle class="track" cx="50" cy="50" r="42"/><circle class="arc" id="arc" cx="50" cy="50" r="42"/></svg>
@@ -142,7 +180,7 @@ footer{text-align:center;color:#4f587a;font-size:12px;margin-top:22px}
     <div id="msg"></div>
 
     <div class="history" id="hist" hidden>
-      <h2>Downloaded this session</h2>
+      <h2>Saved this session</h2>
       <ul id="list"></ul>
     </div>
     <p class="note" id="env"></p>
@@ -198,7 +236,7 @@ $('anyway').onclick=()=>{ $('warn').style.display='none'; start(true); };
 async function start(confirmed=false){
   const url=$('url').value.trim(), quality=$('q').value;
   if(!url) return;
-  $('go').disabled=true; msg('Checking link…');
+  busy=true; $('go').disabled=true; $('cgo').disabled=true; msg('Checking link…');
   try{
     const r=await post('/api/download',{url,quality,confirmed});
     if(r.needs_confirm){ done(); showWarnings(r.warnings); msg('Review the warnings before downloading.','err'); return; }
@@ -211,7 +249,48 @@ $('f').onsubmit=e=>{ e.preventDefault(); start(false); };
 
 $('list').onclick=e=>{ const a=e.target.closest('[data-reveal]'); if(!a) return; e.preventDefault(); post('/api/reveal/'+a.dataset.reveal,{}).catch(err=>msg(err.message,'err')); };
 
-function done(){ $('go').disabled=false; $('bar').classList.remove('indet'); }
+function done(){ $('go').disabled=false; $('cgo').disabled=!chosen; busy=false; converting=false; $('bar').classList.remove('indet'); }
+
+// ---- Download / Convert to MP3 tabs (same window) ----
+let chosen=null, busy=false, converting=false;
+function tab(conv){
+  $('tdl').setAttribute('aria-selected',!conv); $('tconv').setAttribute('aria-selected',conv);
+  $('dlpane').hidden=conv; $('conv').hidden=!conv;
+  $('sub').textContent=conv?'Turn a video on your Mac into an MP3, saved in your Downloads folder':
+    'Paste a link from YouTube, Instagram, X, TikTok, Facebook, Vimeo, or a direct .mp4';
+  if(!busy){ msg(''); $('bar').style.display='none'; }
+}
+$('tdl').onclick=()=>tab(false); $('tconv').onclick=()=>tab(true);
+window.vdShowConverter=()=>tab(true);
+
+function pick(f){
+  if(!f) return;
+  chosen=f; $('fname').textContent=f.name+' · '+(f.size>=1e9?(f.size/1e9).toFixed(1)+' GB':Math.max(1,Math.round(f.size/1e6))+' MB');
+  $('cgo').disabled=busy; msg('');
+}
+$('file').onchange=()=>pick($('file').files[0]);
+['dragenter','dragover'].forEach(t=>$('drop').addEventListener(t,e=>{e.preventDefault();$('drop').classList.add('over');}));
+['dragleave','drop'].forEach(t=>$('drop').addEventListener(t,e=>{e.preventDefault();$('drop').classList.remove('over');}));
+$('drop').addEventListener('drop',e=>pick(e.dataTransfer.files[0]));
+// A file dropped anywhere else in the window goes to the converter too (never opened as a page).
+window.addEventListener('dragover',e=>e.preventDefault());
+window.addEventListener('drop',e=>{ e.preventDefault(); if(e.dataTransfer.files[0]){ tab(true); pick(e.dataTransfer.files[0]); } });
+
+$('cgo').onclick=()=>{
+  if(!chosen||busy) return;
+  busy=true; converting=true; $('cgo').disabled=true; $('go').disabled=true;
+  $('bar').style.display='block'; $('bar').classList.remove('indet'); ring(0); msg('Reading the video…');
+  const x=new XMLHttpRequest();
+  x.open('POST','/api/convert?quality='+encodeURIComponent($('cq').value));
+  x.setRequestHeader('Content-Type','application/octet-stream');
+  x.setRequestHeader('X-File-Name',encodeURIComponent(chosen.name));
+  x.upload.onprogress=e=>{ if(e.lengthComputable){ ring(e.loaded/e.total*100); msg('Reading the video… '+Math.round(e.loaded/e.total*100)+'%'); } };
+  x.onload=()=>{ let j={}; try{j=JSON.parse(x.responseText)}catch{}
+    if(x.status!==200||!j.id){ done(); $('bar').style.display='none'; return msg(j.error||'Couldn\'t read that file.','err'); }
+    ring(0); poll(j.id); };
+  x.onerror=()=>{ done(); $('bar').style.display='none'; msg('Couldn\'t read that file.','err'); };
+  x.send(chosen);
+};
 
 async function poll(id){
   const s=await fetch('/api/status/'+id).then(r=>r.json());
@@ -220,7 +299,7 @@ async function poll(id){
     done(); ring(100);
     $('hist').hidden=false;
     if(s.saved_to){
-      msg('Done! Saved in your Downloads folder.','ok');
+      msg(/\.mp3$/i.test(s.saved_to)?'Done! The MP3 is in your Downloads folder.':'Done! Saved in your Downloads folder.','ok');
       $('list').insertAdjacentHTML('afterbegin',`<li><span>${esc(s.title)}</span><a href="#" data-reveal="${esc(id)}">Show in Finder</a></li>`);
     }else{
       msg('Done! Your download is starting.','ok');
@@ -229,8 +308,10 @@ async function poll(id){
     }
     return;
   }
-  if(s.percent!=null && s.status==='downloading'){ $('bar').classList.remove('indet'); ring(s.percent); }
-  msg(s.status==='checking'?'Checking the link is a single, safe video…':s.status==='processing'?'Finishing up (merging audio & video)…':
+  if(s.percent!=null && (s.status==='downloading'||s.status==='converting')){ $('bar').classList.remove('indet'); ring(s.percent); }
+  msg(s.status==='converting'?`Converting to MP3… ${s.percent??0}%`:
+      s.status==='checking'&&converting?'Checking the file is a real video…':
+      s.status==='checking'?'Checking the link is a single, safe video…':s.status==='processing'?'Finishing up (merging audio & video)…':
       s.status==='downloading'?`Downloading ${s.percent??''}%  ${s.speed?'· '+s.speed:''}  ${s.eta?'· '+s.eta+' left':''}`:'Starting…');
   setTimeout(()=>poll(id),700);
 }

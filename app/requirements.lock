@@ -713,3 +713,8 @@ charset-normalizer==3.5.3 \
 idna==3.22 \
     --hash=sha256:136575f565152762663bf6bd8c7f11b78fc2e31c9b7bc2305c5a7bc61b7788ed \
     --hash=sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4
+# ffmpeg for MP3 (download and converter) and HD merging: a ready-made ffmpeg for Mac
+# (Apple silicon and Intel), from pypi.org, BSD-2-Clause wrapper.
+imageio-ffmpeg==0.8.2 \
+    --hash=sha256:113f7c0b6ea4bbc67005ddb0d8b63ed27a35b01c13c79ea9c459442f627aa4f3 \
+    --hash=sha256:f9cbd6416cf0238f0e94167d91b3326b22d4588eeae1fd788c2e7cac9fc0c7c5

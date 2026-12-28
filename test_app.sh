@@ -188,6 +188,61 @@ if [ -x "$PY" ]; then
   else
     note "real download from archive.org did not finish (depends on the site): ${ST:-$X}"
   fi
+
+  # ---- Convert to MP3 (same window: the Convert to MP3 tab) ----
+  FF=$("$PY" -I -c "import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())" 2>/dev/null)
+  [ -n "$FF" ] && [ -x "$FF" ] && pass "ffmpeg came with the app's checksum-pinned packages" || fail "ffmpeg is missing from the app's packages"
+  "$FF" -hide_banner -encoders 2>/dev/null | grep -q libmp3lame && pass "ffmpeg can make MP3 files (LAME encoder)" || fail "ffmpeg has no MP3 encoder"
+  grep -q '"ffmpeg":true' <(curl -s -b "$JAR" "$B/api/env") && pass "the downloader finds ffmpeg by itself (HD and MP3 downloads on)" || fail "the downloader doesn't see ffmpeg"
+  CT=$(mktemp -d)
+  "$FF" -loglevel error -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440:sample_rate=44100 \
+    -t 8 -c:v mpeg4 -c:a aac -shortest -y "$CT/Holiday clip.mp4"
+  "$FF" -loglevel error -f lavfi -i testsrc=size=320x240:rate=25 -t 3 -c:v mpeg4 -y "$CT/No sound.mp4"
+  conv() { # FILE QUALITY -> the job's last status
+    local r id st n
+    n=$("$PY" -I -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "$(basename "$1")")
+    r=$(curl -s -b "$JAR" -H 'Content-Type: application/octet-stream' -H "X-File-Name: $n" --data-binary @"$1" "$B/api/convert?quality=$2")
+    id=$(echo "$r" | sed -n 's/.*"id": *"\([0-9a-f]*\)".*/\1/p')
+    [ -z "$id" ] && { echo "$r"; return; }
+    for i in $(seq 1 90); do st=$(curl -s -b "$JAR" "$B/api/status/$id"); echo "$st" | grep -q '"status": *"\(done\|error\)"' && break; sleep 1; done
+    echo "$st"
+  }
+  saved() { echo "$1" | sed -n 's/.*"saved_to": *"\([^"]*\)".*/\1/p'; }
+  rate() { "$FF" -hide_banner -i "$1" 2>&1 | sed -n 's/.*Audio: mp3.* \([0-9]*\) kb\/s.*/\1/p' | head -1; }
+  S=$(conv "$CT/Holiday clip.mp4" mp3_high); H=$(saved "$S")
+  if [ -f "$H" ] && [ "$(rate "$H")" = "320" ]; then pass "a video became a high quality MP3 (320 kbps) in Downloads: $(basename "$H")"; else fail "high quality MP3 failed: $S"; fi
+  S=$(conv "$CT/Holiday clip.mp4" mp3_medium); M=$(saved "$S")
+  if [ -f "$M" ] && [ "$(rate "$M")" = "192" ]; then pass "a video became a medium quality MP3 (192 kbps) in Downloads"; else fail "medium quality MP3 failed: $S"; fi
+  [ -f "$H" ] && ! "$FF" -hide_banner -i "$H" 2>&1 | grep -q "Video:" && pass "the MP3 holds sound only (no picture, video or extras)" || fail "the MP3 holds more than sound"
+  [ -f "$CT/Holiday clip.mp4" ] && pass "the original video is left as it was" || fail "the original video was changed or removed"
+  S=$(conv "$CT/No sound.mp4" mp3_high)
+  echo "$S" | grep -q "no sound" && pass "a video without sound gets a clear message" || fail "no-sound video gave: $S"
+  printf 'MZ' > "$CT/Trick.mp4"; head -c 8192 /dev/zero >> "$CT/Trick.mp4"
+  S=$(conv "$CT/Trick.mp4" mp3_high)
+  echo "$S" | grep -q "Blocked" && pass "a program renamed as a video is refused by the converter" || fail "disguised program wasn't refused: $S"
+  printf 'hello' > "$CT/notes.txt"; head -c 4096 /dev/zero >> "$CT/notes.txt"
+  S=$(conv "$CT/notes.txt" mp3_high)
+  echo "$S" | grep -q "Choose a video" && pass "a file that isn't a video is refused" || fail "non-video file wasn't refused: $S"
+  [ "$(code -b "$JAR" -X POST -H 'Content-Type: application/octet-stream' -H 'Origin: https://evil.example' --data-binary @"$CT/Holiday clip.mp4" "$B/api/convert")" = "403" ] \
+    && pass "other websites can't send files to the converter" || fail "the converter accepted a file from another website"
+  LEFT=$(ls -A "$DATA/downloads" 2>/dev/null | wc -l | tr -d ' ')
+  [ "$LEFT" = "0" ] && pass "the converter keeps no copy of your video afterwards" || fail "the converter left $LEFT item(s) in its work folder"
+  "$PY" -I tests/test_converter_page.py "$B" "$TK" "$CT/Holiday clip.mp4" "$OUT" > "$OUT/converter-page.txt" 2>&1 \
+    && pass "Convert to MP3 works from the page itself (see converter-page.txt)" || fail "Convert to MP3 page check failed: $(grep FAIL "$OUT/converter-page.txt" | head -3)"
+  cat "$OUT/converter-page.txt"
+  rm -f "$HOME/Downloads/Holiday clip"*.mp3; rm -rf "$CT"
+  # The ffmpeg for Apple silicon Macs (this test Mac is Intel): same checksum as the lock, and signed so macOS runs it.
+  AW=$(mktemp -d)
+  if "$PY" -m pip download -q --no-deps --only-binary :all: --platform macosx_12_0_arm64 imageio-ffmpeg==0.8.2 -d "$AW" >/dev/null 2>&1; then
+    W=$(ls "$AW"/*.whl | head -1)
+    grep -q "$(shasum -a 256 "$W" | cut -d' ' -f1)" "$RES/requirements.lock" && pass "Apple silicon ffmpeg matches the checksum pinned in requirements.lock" || fail "Apple silicon ffmpeg checksum isn't the pinned one"
+    (cd "$AW" && unzip -q "$W")
+    AB=$(ls "$AW"/imageio_ffmpeg/binaries/ffmpeg* 2>/dev/null | head -1)
+    if [ -n "$AB" ] && lipo -info "$AB" | grep -q arm64 && codesign --verify "$AB" 2>/dev/null; then pass "Apple silicon ffmpeg is signed, so macOS will run it"; else fail "Apple silicon ffmpeg isn't signed: $(codesign -dv "$AB" 2>&1 | head -2)"; fi
+  else
+    note "couldn't fetch the Apple silicon ffmpeg to check it"
+  fi
+  rm -rf "$AW"
   kill $SPID 2>/dev/null
 else
   fail "the app's Python environment wasn't set up"

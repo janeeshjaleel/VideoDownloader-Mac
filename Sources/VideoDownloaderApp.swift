@@ -5,6 +5,7 @@
 import AppKit
 import WebKit
 import SafariServices
+import UniformTypeIdentifiers
 
 @main
 struct VideoDownloaderMain {
@@ -270,6 +271,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         return nil
     }
 
+    // "Choose a video" in Convert to MP3: a normal Mac file picker, video and audio files only.
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a video to convert to MP3"
+        panel.prompt = "Choose"
+        let exts = ["mp4", "m4v", "mov", "webm", "mkv", "avi", "flv", "3gp", "ts", "mts", "m2ts", "wmv",
+                    "mpg", "mpeg", "m4a", "aac", "wav", "flac", "ogg", "opus"]
+        panel.allowedContentTypes = [.movie, .audiovisualContent, .audio] + exts.compactMap { UTType(filenameExtension: $0) }
+        panel.directoryURL = downloadsDir
+        panel.beginSheetModal(for: window) { result in
+            completionHandler(result == .OK ? panel.urls : nil)
+        }
+    }
+
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable () -> Void) {
         let alert = NSAlert()
@@ -305,6 +325,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     // MARK: - Buttons
+
+    @objc private func showConverter(_ sender: Any?) {
+        window.makeKeyAndOrderFront(nil)
+        webView.evaluateJavaScript("window.vdShowConverter && window.vdShowConverter()")
+    }
 
     @objc private func openDownloads(_ sender: Any?) {
         NSWorkspace.shared.open(downloadsDir)
@@ -505,6 +530,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         main.addItem(viewItem)
         let viewMenu = NSMenu(title: "View")
         viewMenu.addItem(withTitle: "Open Downloads Folder", action: #selector(openDownloads(_:)), keyEquivalent: "d").target = self
+        viewMenu.addItem(withTitle: "Convert Video to MP3", action: #selector(showConverter(_:)), keyEquivalent: "").target = self
         viewMenu.addItem(withTitle: "Show or Hide Setup Details", action: #selector(toggleDetails(_:)), keyEquivalent: "l").target = self
         viewMenu.addItem(withTitle: "Restart Downloader", action: #selector(restart(_:)), keyEquivalent: "r").target = self
         viewMenu.addItem(NSMenuItem.separator())
