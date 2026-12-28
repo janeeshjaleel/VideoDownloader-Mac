@@ -65,7 +65,7 @@ This only skips Apple's check for Video Downloader itself, so only use it for th
 
 ## Convert a video to MP3
 
-In the same window, click **Convert to MP3** at the top. Drop a video onto the box (or click it to choose one), pick **High quality (320 kbps)** or **Medium quality (192 kbps, smaller file)**, and click **Convert to MP3**. The MP3 goes to your Downloads folder, next to your other downloads. Your original video isn't changed, and the app keeps no copy of it.
+In the same window, click **Convert to MP3** at the top. Drop a video onto the box (or click it to choose one), pick **High quality (320 kbps)** or **Medium quality (192 kbps)**, and click **Convert to MP3**. The MP3 goes to your Downloads folder, next to your other downloads. Your original video isn't changed, and the app keeps no copy of it.
 
 The download box also offers MP3 in high or medium quality when you paste a link.
 
