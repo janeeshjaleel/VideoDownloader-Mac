@@ -1,0 +1,5 @@
+PASS converter page: Convert to MP3 opens in the same window, in place of the download box
+PASS converter page: High, Medium and Low quality are offered
+PASS converter page: the chosen video's name and size show
+PASS converter page: converting from the page finishes (Done! The MP3 is in your Downloads folder.)
+PASS converter page: the MP3 is listed with Show in Finder

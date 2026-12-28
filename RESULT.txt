@@ -1,0 +1,89 @@
+PASS Info.plist is valid
+PASS app signature is valid
+PASS hardened runtime is on
+PASS app asks for no extra permissions (no entitlements)
+PASS Safari extension is inside the app and its signature is valid
+PASS Safari extension runs in Apple's sandbox
+PASS Safari extension asks for no network, file or device access
+PASS Safari extension runs on Apple silicon and Intel
+PASS Safari extension is declared as a Safari web extension
+PASS Apple's Safari extension converter accepts the extension
+PASS runs on Apple silicon and Intel (x86_64 arm64)
+PASS installer disk image (.dmg) is valid
+Applications
+Install Python 3.15.3.pkg
+Install Video Downloader.command
+Uninstall Video Downloader.app
+Video Downloader.app
+PASS .dmg has Video Downloader
+PASS .dmg has the uninstaller
+PASS .dmg has the installer
+PASS .dmg has the Applications shortcut
+PASS .dmg has python.org's Python installer, signed by the Python Software Foundation (Install Python 3.15.3.pkg)
+PASS uninstaller signature is valid
+PASS app icon is in the bundle
+PASS downloader files are in the bundle
+PASS browser extension is in the bundle
+PASS setup runs no script from the internet
+PASS app opened
+NOTE screenshot of the start screen saved
+PASS downloader started on port 5050, on this Mac only (127.0.0.1)
+PASS no web browser opened: the page shows in the app's own window
+PASS app window is running
+PASS found a new enough Python by itself (Using Python 3.15.3)
+NOTE screenshot of the app window saved
+NOTE screenshot in Dark appearance saved
+PASS another program without the app's key is refused
+PASS a wrong key is refused
+PASS other computers on the network can't reach it (192.168.64.4)
+PASS the app's key isn't visible to other programs in the process list
+PASS app adds nothing that starts by itself (no launch agents)
+PASS macOS registered the Safari extension when the app opened (Safari can list it)
+PASS unsafe links sent to the app are ignored (javascript:, http:, file:, wrong command)
+PASS a link from the browser extension opens in the app, ready to download
+NOTE screenshot of a link sent from the browser saved
+PASS a link from the browser doesn't download until you press Download
+PASS the right key opens the downloader
+PASS downloader page loads
+PASS page has a strict content security policy
+PASS link to this computer / a program file is blocked
+PASS plain http links are refused
+PASS file:// links are blocked
+PASS requests from other websites are refused
+PASS DNS-rebinding trick is refused
+NOTE real download from archive.org did not finish (depends on the site): {"error":"Blocked before downloading: this link gives a '.ogv' file, which isn't a video.","eta":"","percent":0,"ready":false,"saved_to":null,"speed":"","status":"error","title":""}
+PASS ffmpeg came with the app's checksum-pinned packages
+PASS ffmpeg can make MP3 files (LAME encoder)
+PASS the downloader finds ffmpeg by itself (HD and MP3 downloads on)
+PASS a video became a high quality MP3 (320 kbps) in Downloads: Holiday clip.mp3
+PASS a video became a medium quality MP3 (192 kbps) in Downloads
+PASS a video became a low quality MP3 (128 kbps) in Downloads
+PASS the low quality MP3 is smaller than the high quality one
+PASS the MP3 holds sound only (no picture, video or extras)
+PASS the original video is left as it was
+PASS a video without sound gets a clear message
+PASS a program renamed as a video is refused by the converter
+PASS a file that isn't a video is refused
+PASS other websites can't send files to the converter
+PASS the converter keeps no copy of your video afterwards
+PASS Convert to MP3 works from the page itself (see converter-page.txt)
+PASS Apple silicon ffmpeg matches the checksum pinned in requirements.lock
+PASS Apple silicon ffmpeg is signed, so macOS will run it
+PASS safety checks all passed (see safety.txt)
+PASS browser extension checks passed in Chrome (see extension.txt)
+PASS Chrome accepts the extension's manifest (it packs without errors)
+PASS quitting the app stops the downloader
+NOTE test copy is marked as downloaded
+Installing Video Downloader into /Applications ...
+Done: Video Downloader is in /Applications and will open without the Open Anyway step.
+To get the download box in your browser, open Video Downloader and use the View menu: Add Chrome, Edge or Brave Extension, or Turn On Safari Extension.
+PASS installer put the app in Applications
+PASS installer cleared the download flag on the installed app
+PASS installed app's signature is intact
+PASS installer refuses an app that was changed after it was built
+Moved to Trash: /Applications/Video Downloader.app
+Moved to Trash: /Users/runner/Library/Application Support/Video Downloader
+PASS uninstaller removed the app
+PASS uninstaller removed the setup files
+PASS removed items are in the Trash (can be put back)
+PASS uninstaller kept the videos in Downloads

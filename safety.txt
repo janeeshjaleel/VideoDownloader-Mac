@@ -1,0 +1,24 @@
+PASS plain http link is refused
+PASS file:// link is refused
+PASS link to this computer is refused
+PASS link to an installer is refused
+PASS link to a script is refused
+PASS real YouTube link is allowed with no warnings
+PASS look-alike site gets warnings to confirm first
+PASS playlist is refused
+PASS a .exe behind the link is refused
+PASS a .zip behind the link is refused
+PASS video over plain http is refused
+PASS a single https video is allowed
+PASS yt-dlp is set to fetch the video only (no subtitles, thumbnails, info or playlists)
+PASS only the video is kept, every extra file deleted (['clip.mp4'])
+PASS exactly one file lands in Downloads (['clip.mp4'])
+PASS a Windows program renamed .mp4 is refused
+PASS a Mac program renamed .mp4 is refused
+PASS a video with an archive hidden at the end is refused
+PASS a video file with a program's name (.exe) is refused
+PASS a clean video passes
+PASS a script pretending to be a video is refused and deleted
+NOTE ffmpeg isn't installed here, so the stream check (ffprobe) wasn't tested
+----
+all safety checks passed

@@ -1,0 +1,5 @@
+Xcode Project Location: /var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.NKjosjX4YQ/proj
+App Name: VDCheck
+App Bundle Identifier: com.example.vdcheck
+Platform: macOS
+Language: Swift
