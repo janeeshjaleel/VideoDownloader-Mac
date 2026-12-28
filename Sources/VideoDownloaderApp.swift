@@ -4,6 +4,8 @@
 // Quitting the app stops the downloader.
 import AppKit
 import WebKit
+import SafariServices
+import UniformTypeIdentifiers
 
 @main
 struct VideoDownloaderMain {
@@ -23,6 +25,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private let statusLabel = NSTextField(wrappingLabelWithString: "Starting Video Downloader…")
     private var restartButton: NSButton!
     private var detailsButton: NSButton!
+    private var spinner: NSProgressIndicator!
+    private var splash: NSStackView!
+    private var showingLog = false
     private var logScroll: NSScrollView!
     private var logView: NSTextView!
     private var webView: WKWebView!
@@ -31,6 +36,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var output = ""
     private var quitting = false
     private var loadTries = 0
+    // A video link sent by the browser extension, waiting until the page is ready.
+    private var pendingLink: String?
     // A new random key at every launch, so only this window can use the downloader.
     private var key = ""
 
@@ -47,6 +54,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         return base.appendingPathComponent("Video Downloader", isDirectory: true)
     }()
     private let downloadsDir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // The browser extension opens videodownloader://download?url=<page> (registered in Info.plist).
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleGetURL(_:withReply:)),
+                                                     forEventClass: AEEventClass(kInternetEventClass),
+                                                     andEventID: AEEventID(kAEGetURL))
+    }
+
+    @objc private func handleGetURL(_ event: NSAppleEventDescriptor, withReply reply: NSAppleEventDescriptor) {
+        guard let text = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue,
+              let link = AppDelegate.videoLink(from: text) else { return }
+        pendingLink = link
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        deliverPendingLink()
+    }
+
+    /// Accepts only videodownloader://download?url=https://… and returns the https page address.
+    /// The link is only placed in the box: nothing downloads until you press Download.
+    static func videoLink(from text: String) -> String? {
+        guard text.count <= 4096, let c = URLComponents(string: text),
+              c.scheme?.lowercased() == "videodownloader", c.host?.lowercased() == "download",
+              let value = c.queryItems?.first(where: { $0.name == "url" })?.value,
+              value.count <= 2048, let page = URL(string: value),
+              page.scheme?.lowercased() == "https", let host = page.host, !host.isEmpty,
+              page.user == nil, page.password == nil,
+              !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || $0 == " " })
+        else { return nil }
+        return page.absoluteString
+    }
+
+    private func deliverPendingLink() {
+        guard let link = pendingLink, serverURL != nil, webView != nil, !webView.isLoading,
+              isOwnPage(webView.url),
+              let data = try? JSONSerialization.data(withJSONObject: [link]),
+              let json = String(data: data, encoding: .utf8) else { return }
+        pendingLink = nil
+        // JSON-encoded, so the address can never run as code in the page.
+        webView.evaluateJavaScript("window.vdPrefill && window.vdPrefill(\(json)[0])")
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        deliverPendingLink()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
@@ -66,16 +117,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     private func startServer() {
         guard let appDir = Bundle.main.resourceURL?.appendingPathComponent("app", isDirectory: true) else {
-            setStatus("The app is damaged: its files are missing. Download it again.")
+            setStatus("The app is damaged: its files are missing. Download it again.", busy: false)
             return
         }
         try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
         serverURL = nil
         output = ""
         logView.string = ""
-        showPage(false)
-        restartButton.isEnabled = false
-        setStatus("Getting ready… The first time this takes about a minute.")
+        let firstRun = !FileManager.default.fileExists(atPath: dataDir.appendingPathComponent(".venv").path)
+        setStatus(firstRun ? "Setting up Video Downloader… This first start takes about a minute."
+                           : "Starting Video Downloader…", busy: true)
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
@@ -115,8 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             input.fileHandleForWriting.write(Data((key + "\n").utf8))
             try? input.fileHandleForWriting.close()
         } catch {
-            setStatus("Couldn't start: \(error.localizedDescription)")
-            restartButton.isEnabled = true
+            setStatus("Video Downloader couldn't start: \(error.localizedDescription)", busy: false)
         }
     }
 
@@ -147,7 +197,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
            let range = output.range(of: "http://127\\.0\\.0\\.1:[0-9]+", options: .regularExpression),
            let url = URL(string: String(output[range])) {
             serverURL = url
-            setStatus("Ready. Videos are saved in your Downloads folder.")
             loadTries = 0
             webView.load(URLRequest(url: startURL(url)))
             showPage(true)
@@ -158,9 +207,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         process = nil
         if quitting { return }
         serverURL = nil
-        showPage(false)
-        restartButton.isEnabled = true
-        setStatus("Video Downloader stopped. The details are below. Press Start Again to try again.")
+        // Show the last useful line of the setup messages as the reason, e.g. "needs Python 3.10".
+        let lines = output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let reason = lines.last(where: { $0.contains("needs") || $0.contains("Couldn't") || $0.contains("Install") }) ?? lines.last ?? ""
+        setStatus("Video Downloader stopped." + (reason.isEmpty ? "" : "\n\(reason)"), busy: false)
     }
 
     // MARK: - The page inside the window
@@ -221,6 +271,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         return nil
     }
 
+    // "Choose a video" in Convert to MP3: a normal Mac file picker, video and audio files only.
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a video to convert to MP3"
+        panel.prompt = "Choose"
+        let exts = ["mp4", "m4v", "mov", "webm", "mkv", "avi", "flv", "3gp", "ts", "mts", "m2ts", "wmv",
+                    "mpg", "mpeg", "m4a", "aac", "wav", "flac", "ogg", "opus"]
+        panel.allowedContentTypes = [.movie, .audiovisualContent, .audio] + exts.compactMap { UTType(filenameExtension: $0) }
+        panel.directoryURL = downloadsDir
+        panel.beginSheetModal(for: window) { result in
+            completionHandler(result == .OK ? panel.urls : nil)
+        }
+    }
+
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable () -> Void) {
         let alert = NSAlert()
@@ -257,8 +326,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     // MARK: - Buttons
 
+    @objc private func showConverter(_ sender: Any?) {
+        window.makeKeyAndOrderFront(nil)
+        webView.evaluateJavaScript("window.vdShowConverter && window.vdShowConverter()")
+    }
+
     @objc private func openDownloads(_ sender: Any?) {
         NSWorkspace.shared.open(downloadsDir)
+    }
+
+    /// Copies the browser extension to a folder that stays put (Chrome, Edge and Brave load it from
+    /// there), shows it in Finder and explains the three steps to add it.
+    @objc private func addBrowserExtension(_ sender: Any?) {
+        guard let source = Bundle.main.resourceURL?.appendingPathComponent("extension", isDirectory: true) else { return }
+        let target = dataDir.appendingPathComponent("Browser Extension", isDirectory: true)
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: dataDir, withIntermediateDirectories: true)
+            if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
+            try fm.copyItem(at: source, to: target)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Couldn't copy the browser extension."
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([target])
+        let alert = NSAlert()
+        alert.messageText = "Add the extension to Chrome, Edge or Brave"
+        alert.informativeText = """
+        The Browser Extension folder is now open in Finder.
+
+        1. In your browser, open the Extensions page (chrome://extensions, edge://extensions or brave://extensions).
+        2. Turn on Developer mode.
+        3. Click Load unpacked and choose the Browser Extension folder.
+
+        When you play a video, a small box offers to download it here. You can also click the extension's icon on any page. The first time, your browser asks to open Video Downloader: choose Open.
+        """
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+
+    /// Opens Safari's Extensions settings at Video Downloader and explains the steps. The extension
+    /// isn't signed by Apple, so Safari needs "Allow Unsigned Extensions" (it resets when Safari quits).
+    @objc private func openSafariExtension(_ sender: Any?) {
+        let alert = NSAlert()
+        alert.messageText = "Turn on the Safari extension"
+        alert.informativeText = """
+        This extension isn't signed by Apple yet, so Safari needs one setting first:
+
+        1. In Safari, choose Safari > Settings > Advanced and tick "Show features for web developers".
+        2. In the Develop menu, choose Allow Unsigned Extensions and enter your Mac password.
+        3. In Safari > Settings > Extensions, tick Video Downloader, then allow it on the video sites you use.
+
+        Safari turns step 2 off each time it quits, so do step 2 again after reopening Safari.
+        """
+        alert.addButton(withTitle: "Open Safari Settings")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        SFSafariApplication.showPreferencesForExtension(withIdentifier: "com.janeeshjaleel.videodownloader.safari") { error in
+            if error != nil {
+                DispatchQueue.main.async {
+                    if let safari = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari") {
+                        NSWorkspace.shared.openApplication(at: safari, configuration: NSWorkspace.OpenConfiguration())
+                    }
+                }
+            }
+        }
     }
 
     @objc private func restart(_ sender: Any?) {
@@ -267,27 +402,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     @objc private func toggleDetails(_ sender: Any?) {
-        guard serverURL != nil else { return }
-        let showLog = logScroll.isHidden
-        logScroll.isHidden = !showLog
-        webView.isHidden = showLog
-        detailsButton.title = showLog ? "Hide Details" : "Show Details"
+        showingLog.toggle()
+        refreshViews()
     }
 
     // MARK: - Window and menu
 
-    private func setStatus(_ text: String) { statusLabel.stringValue = text }
+    /// The start screen: icon, one line and a spinner while starting; a reason and two buttons if it stops.
+    private func setStatus(_ text: String, busy: Bool) {
+        statusLabel.stringValue = text
+        if busy { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        spinner.isHidden = !busy
+        restartButton.isHidden = busy
+        detailsButton.isHidden = busy
+        refreshViews()
+    }
 
-    private func showPage(_ show: Bool) {
-        webView.isHidden = !show
-        logScroll.isHidden = show
-        detailsButton.isEnabled = show
-        detailsButton.title = "Show Details"
+    private func showPage(_ show: Bool) { refreshViews() }
+
+    private func refreshViews() {
+        let pageReady = serverURL != nil
+        logScroll.isHidden = !showingLog
+        webView.isHidden = showingLog || !pageReady
+        splash.isHidden = showingLog || pageReady
+        detailsButton.title = showingLog ? "Hide Details" : "Show Details"
     }
 
     private func buildWindow() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 720),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "Video Downloader"
         window.minSize = NSSize(width: 640, height: 560)
@@ -296,23 +439,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         window.backgroundColor = night
         window.setFrameAutosaveName("VideoDownloaderWindow")
 
+        // Start screen
         let icon = NSImageView(image: NSApp.applicationIconImage)
         icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.widthAnchor.constraint(equalToConstant: 30).isActive = true
-        icon.heightAnchor.constraint(equalToConstant: 30).isActive = true
-        statusLabel.font = NSFont.systemFont(ofSize: 12)
-        statusLabel.textColor = .secondaryLabelColor
-        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        let downloadsButton = NSButton(title: "Downloads Folder", target: self, action: #selector(openDownloads(_:)))
-        detailsButton = NSButton(title: "Show Details", target: self, action: #selector(toggleDetails(_:)))
+        icon.widthAnchor.constraint(equalToConstant: 96).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 96).isActive = true
+        statusLabel.font = NSFont.systemFont(ofSize: 15, weight: .medium)
+        statusLabel.textColor = .labelColor
+        statusLabel.alignment = .center
+        statusLabel.preferredMaxLayoutWidth = 460
+        spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .regular
+        spinner.isIndeterminate = true
         restartButton = NSButton(title: "Start Again", target: self, action: #selector(restart(_:)))
-        for b in [downloadsButton, detailsButton!, restartButton!] { b.bezelStyle = .rounded; b.controlSize = .small }
-        let header = NSStackView(views: [icon, statusLabel, downloadsButton, detailsButton, restartButton])
-        header.alignment = .centerY
-        header.spacing = 10
-        header.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
-        header.translatesAutoresizingMaskIntoConstraints = false
+        restartButton.keyEquivalent = "\r"
+        detailsButton = NSButton(title: "Show Details", target: self, action: #selector(toggleDetails(_:)))
+        let buttons = NSStackView(views: [detailsButton, restartButton])
+        buttons.spacing = 10
+        splash = NSStackView(views: [icon, statusLabel, spinner, buttons])
+        splash.orientation = .vertical
+        splash.alignment = .centerX
+        splash.spacing = 18
+        splash.translatesAutoresizingMaskIntoConstraints = false
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -322,31 +471,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         webView.underPageBackgroundColor = night
         webView.translatesAutoresizingMaskIntoConstraints = false
 
+        // Setup messages: hidden unless you choose Show Details
         logScroll = NSTextView.scrollableTextView()
         logView = logScroll.documentView as? NSTextView
         logView.isEditable = false
         logView.backgroundColor = night
-        logView.textContainerInset = NSSize(width: 14, height: 14)
+        logView.textContainerInset = NSSize(width: 14, height: 34)
         logScroll.backgroundColor = night
         logScroll.translatesAutoresizingMaskIntoConstraints = false
 
         let content = NSView()
-        for v in [header, webView!, logScroll!] as [NSView] { content.addSubview(v) }
-        NSLayoutConstraint.activate([
-            header.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            header.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
-        ])
+        for v in [webView!, logScroll!, splash!] as [NSView] { content.addSubview(v) }
         for v in [webView!, logScroll!] as [NSView] {
             NSLayoutConstraint.activate([
                 v.leadingAnchor.constraint(equalTo: content.leadingAnchor),
                 v.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-                v.topAnchor.constraint(equalTo: header.bottomAnchor),
+                v.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
                 v.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             ])
         }
+        NSLayoutConstraint.activate([
+            splash.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            splash.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            splash.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -80),
+        ])
         window.contentView = content
-        showPage(false)
         window.center()
         window.makeKeyAndOrderFront(nil)
     }
@@ -376,6 +525,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = editMenu
+
+        let viewItem = NSMenuItem()
+        main.addItem(viewItem)
+        let viewMenu = NSMenu(title: "View")
+        viewMenu.addItem(withTitle: "Open Downloads Folder", action: #selector(openDownloads(_:)), keyEquivalent: "d").target = self
+        viewMenu.addItem(withTitle: "Convert Video to MP3", action: #selector(showConverter(_:)), keyEquivalent: "").target = self
+        viewMenu.addItem(withTitle: "Show or Hide Setup Details", action: #selector(toggleDetails(_:)), keyEquivalent: "l").target = self
+        viewMenu.addItem(withTitle: "Restart Downloader", action: #selector(restart(_:)), keyEquivalent: "r").target = self
+        viewMenu.addItem(NSMenuItem.separator())
+        viewMenu.addItem(withTitle: "Add Chrome, Edge or Brave Extension…", action: #selector(addBrowserExtension(_:)), keyEquivalent: "").target = self
+        viewMenu.addItem(withTitle: "Turn On Safari Extension…", action: #selector(openSafariExtension(_:)), keyEquivalent: "").target = self
+        viewItem.submenu = viewMenu
 
         let windowItem = NSMenuItem()
         main.addItem(windowItem)

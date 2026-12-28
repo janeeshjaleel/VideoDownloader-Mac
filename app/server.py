@@ -24,7 +24,23 @@ DOWNLOADS = DATA / "downloads"  # work folder while a video downloads
 DOWNLOADS.mkdir(parents=True, exist_ok=True)
 # Finished videos go straight to your Downloads folder.
 SAVE_DIR = Path(os.environ.get("VD_SAVE_DIR") or (Path.home() / "Downloads"))
-HAS_FFMPEG = shutil.which("ffmpeg") is not None
+
+
+def _find_ffmpeg():
+    """ffmpeg comes with the app's pinned packages (imageio-ffmpeg); one already on the Mac also works."""
+    exe = shutil.which("ffmpeg")
+    if exe:
+        return exe
+    try:
+        import imageio_ffmpeg
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        return exe if exe and os.path.isfile(exe) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+FFMPEG = _find_ffmpeg()
+HAS_FFMPEG = FFMPEG is not None
 
 import ipaddress
 import socket
@@ -287,20 +303,25 @@ app.config["MAX_CONTENT_LENGTH"] = 64 * 1024  # requests are tiny; refuse anythi
 jobs = {}  # job_id -> dict(status, percent, speed, eta, title, file, error)
 
 
+MP3_BITRATES = {"mp3_high": "320k", "mp3_medium": "192k", "mp3_low": "128k"}  # high, medium and low quality MP3
+
+
 def format_for(quality: str) -> dict:
     """Return yt-dlp options for the chosen quality."""
-    if quality == "audio":
+    if quality in MP3_BITRATES:
         if HAS_FFMPEG:
             return {
                 "format": "bestaudio/best",
-                "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}],
+                "ffmpeg_location": FFMPEG,
+                "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3",
+                                    "preferredquality": MP3_BITRATES[quality].rstrip("k")}],
             }
         return {"format": "bestaudio[ext=m4a]/bestaudio/best"}
 
     h = "" if quality == "best" else f"[height<={int(quality)}]"
     if HAS_FFMPEG:
         # best video + best audio, merged into mp4
-        return {"format": f"bv*{h}+ba/b{h}/b", "merge_output_format": "mp4"}
+        return {"format": f"bv*{h}+ba/b{h}/b", "merge_output_format": "mp4", "ffmpeg_location": FFMPEG}
     # without ffmpeg, only single-file formats (video+audio already together)
     return {"format": f"b{h}[ext=mp4]/b{h}/b"}
 
@@ -424,7 +445,11 @@ def only_from_this_mac():
         return jsonify(error="Blocked: wrong key."), 403
     if not hmac.compare_digest(request.cookies.get(COOKIE, ""), KEY):
         return jsonify(error="Blocked: open Video Downloader from its app icon."), 403
-    if request.method == "POST" and not request.is_json:
+    if request.method == "POST" and request.path == "/api/convert":
+        if request.mimetype != "application/octet-stream":
+            return jsonify(error="Bad request."), 400
+        request.max_content_length = CONVERT_MAX_BYTES  # a video file, not a small request
+    elif request.method == "POST" and not request.is_json:
         return jsonify(error="Bad request."), 400
 
 
@@ -455,6 +480,7 @@ def info():
     blocked, warnings = check_url(url)
     if blocked:
         return jsonify(error=blocked), 400
+    print(f"Looking up a video on {urlparse(url).hostname}", flush=True)
     try:
         i = extract_with_fallback(url, dict(VIDEO_ONLY), download=False)
         return jsonify(
@@ -480,7 +506,9 @@ def start():
         return jsonify(error=blocked), 400
     if warnings and not data.get("confirmed"):
         return jsonify(needs_confirm=True, warnings=warnings), 200
-    if quality not in {"best", "1080", "720", "480", "360", "audio"}:
+    if quality == "audio":  # older pages
+        quality = "mp3_high"
+    if quality not in {"best", "1080", "720", "480", "360", *MP3_BITRATES}:
         quality = "best"
     job_id = uuid.uuid4().hex[:12]
     jobs[job_id] = {"status": "starting", "percent": 0, "speed": "", "eta": "", "title": "", "file": None,
@@ -515,6 +543,136 @@ def reveal(job_id):
     import subprocess
     subprocess.run(["open", "-R", job["saved_to"]], check=False)
     return jsonify(ok=True)
+
+
+# ---------------- Video to MP3 converter ----------------
+CONVERT_MAX_BYTES = 16 * 1024 ** 3  # 16 GB
+CONVERT_INPUT_EXTS = {".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".flv", ".3gp", ".ts", ".mts",
+                      ".m2ts", ".wmv", ".mpg", ".mpeg", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus"}
+
+
+def _clean_stem(name: str) -> str:
+    stem = Path(name.replace("\\", "/")).name
+    stem = Path(stem).stem if "." in stem else stem
+    stem = "".join(c for c in stem if c.isprintable() and c not in '/:\\\0').strip().lstrip(".")
+    return stem[:150] or "audio"
+
+
+def _convert_input_ok(path: Path) -> bool:
+    """The file's real content must be a known video or audio container (not just its name)."""
+    with open(path, "rb") as f:
+        h = f.read(16)
+    return (
+        h[4:8] == b"ftyp" or h[:4] == b"\x1a\x45\xdf\xa3" or h[:3] == b"FLV"
+        or h[:3] == b"ID3" or h[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2", b"\xff\xf1", b"\xff\xf9")
+        or h[:4] in (b"OggS", b"fLaC")
+        or (h[:4] == b"RIFF" and h[8:12] in (b"WAVE", b"AVI "))           # wav / avi
+        or h[:4] == b"\x30\x26\xb2\x75"                                   # wmv / asf
+        or h[:4] in (b"\x00\x00\x01\xba", b"\x00\x00\x01\xb3")            # mpeg
+        or h[:1] == b"\x47" or h[4:5] == b"\x47"                           # ts / mts / m2ts
+        or h[4:8] in (b"moov", b"mdat", b"wide", b"free")                  # older .mov files
+    )
+
+
+def _media_duration(path: Path) -> float:
+    import re
+    import subprocess
+    r = subprocess.run([FFMPEG, "-nostdin", "-hide_banner", "-protocol_whitelist", "file", "-i", str(path)],
+                       capture_output=True, text=True, timeout=60)
+    m = re.search(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", r.stderr)
+    return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]) if m else 0.0
+
+
+def run_convert(job_id: str, work: Path, src: Path, stem: str, quality: str):
+    import subprocess
+    job = jobs[job_id]
+    try:
+        job["status"] = "checking"
+        with open(src, "rb") as fh:
+            head = fh.read(16)
+        if head.startswith(EXEC_SIGNATURES):
+            raise RuntimeError("Blocked: this file is a program or archive pretending to be a video.")
+        if not _convert_input_ok(src):
+            raise RuntimeError("This doesn't look like a video or audio file.")
+        duration = _media_duration(src)
+        out = work / "converted.mp3"
+        job["status"] = "converting"
+        # Local files only (no network, even if the file asks for it), the first sound track only,
+        # nothing else from the original (no pictures, subtitles or tags).
+        cmd = [FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file,pipe",
+               "-i", str(src), "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
+               "-c:a", "libmp3lame", "-b:a", MP3_BITRATES[quality], "-id3v2_version", "3",
+               "-progress", "pipe:1", "-nostats", "-y", str(out)]
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        for line in p.stdout:
+            if line.startswith("out_time_us=") and duration > 0:
+                try:
+                    job["percent"] = max(0, min(99, int(int(line.split("=", 1)[1]) / 1e6 / duration * 100)))
+                except ValueError:
+                    pass
+        err = p.stderr.read()
+        if p.wait() != 0:
+            if "matches no streams" in err:
+                raise RuntimeError("This video has no sound to convert.")
+            raise RuntimeError("Couldn't convert this file: " + (err.strip().splitlines() or ["unknown error"])[-1][:200])
+        why = verify_media(out)
+        if why:
+            raise RuntimeError(f"Blocked and deleted: {why}.")
+        final = work / f"{stem}.mp3"
+        out.rename(final)
+        os.chmod(final, 0o644)
+        saved = save_to_downloads(final)
+        if not saved:
+            raise RuntimeError(f"Couldn't save the MP3 to {SAVE_DIR}.")
+        job["saved_to"] = job["file"] = str(saved)
+        job["percent"] = 100
+        job["status"] = "done"
+    except Exception as e:  # noqa: BLE001
+        job["status"] = "error"
+        job["error"] = str(e)[:400]
+    finally:
+        shutil.rmtree(work, ignore_errors=True)  # the uploaded copy is never kept
+
+
+@app.post("/api/convert")
+def convert():
+    """Receives a video file from the window (sent as-is, not as a form) and turns it into an MP3
+    in Downloads. The copy it works on is deleted afterwards; the original file isn't touched."""
+    if not HAS_FFMPEG:
+        return jsonify(error="The converter isn't ready: ffmpeg is missing. Choose View > Restart Downloader."), 503
+    quality = request.args.get("quality", "mp3_high")
+    if quality not in MP3_BITRATES:
+        quality = "mp3_high"
+    from urllib.parse import unquote
+    name = unquote(request.headers.get("X-File-Name", ""))[:300]
+    ext = Path(name).suffix.lower()
+    if ext not in CONVERT_INPUT_EXTS:
+        return jsonify(error="Choose a video file (for example .mp4, .mov, .mkv, .webm or .avi)."), 400
+    job_id = uuid.uuid4().hex[:12]
+    work = DOWNLOADS / f"convert-{job_id}"
+    work.mkdir(parents=True, exist_ok=False)
+    src = work / f"input{ext}"
+    size = 0
+    try:
+        with open(src, "wb") as fh:
+            while True:
+                chunk = request.stream.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > CONVERT_MAX_BYTES:
+                    raise ValueError("too big")
+                fh.write(chunk)
+    except Exception:  # noqa: BLE001
+        shutil.rmtree(work, ignore_errors=True)
+        return jsonify(error="Couldn't read that file (it may be bigger than 16 GB)."), 400
+    if size < 1024:
+        shutil.rmtree(work, ignore_errors=True)
+        return jsonify(error="That file is empty or too small to be a video."), 400
+    jobs[job_id] = {"status": "starting", "percent": 0, "speed": "", "eta": "", "title": _clean_stem(name),
+                    "file": None, "saved_to": None, "error": None}
+    threading.Thread(target=run_convert, args=(job_id, work, src, _clean_stem(name), quality), daemon=True).start()
+    return jsonify(id=job_id)
 
 
 @app.get("/api/env")

@@ -1,0 +1,51 @@
+{
+  "manifest_version": 3,
+  "name": "Video Downloader",
+  "version": "1.0",
+  "description": "Offers to save the video you're watching with the Video Downloader Mac app. By Janeesh Jaleel.",
+  "author": "Janeesh Jaleel",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Download this video with Video Downloader",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "permissions": [
+    "activeTab",
+    "nativeMessaging"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.youtube.com/*",
+        "https://youtu.be/*",
+        "https://*.instagram.com/*",
+        "https://*.tiktok.com/*",
+        "https://x.com/*",
+        "https://twitter.com/*",
+        "https://*.facebook.com/*",
+        "https://vimeo.com/*",
+        "https://*.vimeo.com/*",
+        "https://*.dailymotion.com/*",
+        "https://*.reddit.com/*",
+        "https://*.twitch.tv/*"
+      ],
+      "js": [
+        "offer.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

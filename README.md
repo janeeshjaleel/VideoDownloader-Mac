@@ -63,6 +63,41 @@ Mac has no Python 3.10 or newer. Start it either way:
 
 This only skips Apple's check for Video Downloader itself, so only use it for this app.
 
+## Convert a video to MP3
+
+In the same window, click **Convert to MP3** at the top. Drop a video onto the box (or click it to choose one), pick **High quality (320 kbps)**, **Medium quality (192 kbps)** or **Low quality (128 kbps, smallest file)**, and click **Convert to MP3**. The MP3 goes to your Downloads folder, next to your other downloads. Your original video isn't changed, and the app keeps no copy of it.
+
+The download box also offers MP3 in high, medium or low quality when you paste a link.
+
+How it stays safe: the file must really be a video or audio file (programs renamed as videos are refused), the converter can't reach the internet even if the file asks it to, and the MP3 keeps only the sound (no pictures, tags or extras from the original). ffmpeg, which does the converting, is installed with the rest of the app's parts from pypi.org, pinned to an exact version with its checksum.
+
+## Browser extension (Chrome, Edge, Brave)
+
+The extension lets you download the video you're watching without copying the link.
+
+1. Open Video Downloader and choose **View > Add Chrome, Edge or Brave Extension…**. A **Browser Extension** folder opens in Finder.
+2. In your browser, open the Extensions page (`chrome://extensions`, `edge://extensions` or `brave://extensions`) and turn on **Developer mode**.
+3. Click **Load unpacked** and choose the **Browser Extension** folder.
+
+On YouTube, Instagram, TikTok, X, Facebook, Vimeo, Dailymotion, Reddit and Twitch, a small box appears in the corner when a video plays: **Download this video with Video Downloader?** Click **Download**, and the app opens with the link ready. On any other site, click the extension's icon in the toolbar. The first time, the browser asks to open Video Downloader: choose **Open** (tick "Always allow" to skip this next time).
+
+How it stays safe:
+- It asks for no access to your browsing history, cookies or other tabs. It only reads the page's address, and only when you click.
+- Nothing is sent anywhere else: the address goes straight to the app on this Mac.
+- The app accepts only `https://` addresses from the extension, and it only fills the box. Nothing downloads until you press **Download** in the app.
+
+### Safari
+
+The Safari extension comes inside the app, with the same box and toolbar button. Apple hasn't signed it, so Safari needs one setting:
+
+1. In Safari, choose **Safari > Settings > Advanced** and tick **Show features for web developers**.
+2. In the **Develop** menu, choose **Allow Unsigned Extensions** and enter your Mac password.
+3. In **Safari > Settings > Extensions**, tick **Video Downloader** and allow it on the video sites you use.
+
+Video Downloader's **View > Turn On Safari Extension…** shows these steps and opens Safari's settings. Safari turns step 2 off every time it quits, so you repeat step 2 after reopening Safari. To get rid of that step for you and your friends, the app has to be signed with a paid Apple Developer account (99 US dollars a year).
+
+Firefox isn't supported: Mozilla has to sign Firefox extensions.
+
 ## Uninstall it
 
 Open the .dmg and double-click **Uninstall Video Downloader** (the first time, macOS asks you to
